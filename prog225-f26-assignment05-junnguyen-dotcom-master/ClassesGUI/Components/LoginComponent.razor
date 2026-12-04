@@ -1,0 +1,34 @@
+﻿@inject UserSession session
+@inject NavigationManager nav
+
+<h3>Login</h3>
+Username:
+<input type="text" @bind="username"/>
+<br/>
+Password:
+<input type="password" @bind="password"/>
+<br/>
+<button @onclick="LoginMethod" disabled="@busy">Login</button>
+<p>@errorMessages</p>
+
+@code {
+	string username = "";
+	string password = "";
+	string errorMessages = "";
+	bool busy = false;
+
+	public async Task LoginMethod()
+	{
+		busy = true;
+		//Behind the scenes: POST /oauth/token with grant_type=password
+		string? error = await session.LoginAsync(username, password);
+		busy = false;
+		if(error != null)
+		{
+			errorMessages = error;
+			return;
+		}
+
+		nav.NavigateTo("/profile");
+	}
+}

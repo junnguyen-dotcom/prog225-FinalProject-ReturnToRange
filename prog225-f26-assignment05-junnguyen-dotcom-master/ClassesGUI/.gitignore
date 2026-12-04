@@ -1,0 +1,16 @@
+# Build outputs
+bin/
+obj/
+
+# User-specific files
+.vs/
+*.user
+# ...except this one: it makes Visual Studio run the app on "Windows Machine" instead of Android
+!ClassesGUI.csproj.user
+*.suo
+
+# OS-generated files
+.DS_Store
+
+# Keep secrets out of git
+UserApi/Data/

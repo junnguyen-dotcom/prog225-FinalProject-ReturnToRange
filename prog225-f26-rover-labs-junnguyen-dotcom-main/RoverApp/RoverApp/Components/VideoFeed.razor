@@ -1,0 +1,64 @@
+@* PROVIDED: shows the pictures from YOUR Camera class. *@
+@implements IDisposable
+@inject IJSRuntime JS
+
+<div class="video">
+    <img @ref="_img" alt="Rover camera" class="@(_hasFrame ? "" : "hidden")" />
+    @if (!_hasFrame)
+    {
+        <div class="video-placeholder">@(Camera is null ? "Camera offline" : Camera.LastError ?? "Waiting for video...")</div>
+    }
+    @ChildContent
+</div>
+
+@code {
+    /// <summary>The camera to show; null shows nothing.</summary>
+    [Parameter] public Camera? Camera { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    ElementReference _img;
+    Camera? _subscribed;
+    bool _hasFrame;
+    Task _pending = Task.CompletedTask;
+
+    protected override void OnParametersSet()
+    {
+        if (Camera == _subscribed)
+            return;
+
+        Unsubscribe();
+        if (Camera is not null)
+        {
+            Camera.FrameReceived += OnFrame;   // one more listener on the one stream
+            Camera.Start();
+            _subscribed = Camera;
+        }
+    }
+
+    // Runs on the camera's thread. Drop frames while the page is still busy with the
+    // last one, so the picture stays live instead of falling behind.
+    void OnFrame(byte[] jpeg)
+    {
+        if (!_pending.IsCompleted)
+            return;
+        _pending = InvokeAsync(async () =>
+        {
+            await JS.InvokeVoidAsync("rover.showFrame", _img, jpeg);
+            if (!_hasFrame)
+            {
+                _hasFrame = true;
+                StateHasChanged();
+            }
+        });
+    }
+
+    void Unsubscribe()
+    {
+        if (_subscribed is not null)
+            _subscribed.FrameReceived -= OnFrame;
+        _subscribed = null;
+        _hasFrame = false;
+    }
+
+    public void Dispose() => Unsubscribe();
+}

@@ -1,0 +1,65 @@
+[
+  {
+    "TokenHash": "13679a6e6c7e4eb09fa5cc7ce6d5a59b19d192c55f9f974ddc71a57998287a7c",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile users.admin",
+    "CreatedUtc": "2026-11-09T22:19:16.308822Z",
+    "ExpiresUtc": "2026-11-16T22:19:16.3088477Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "e245c76ab8cc0c1007b354ae5db9b5b8799922ed18e1796b3d0a980e4c97b07e",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile users.admin",
+    "CreatedUtc": "2026-11-09T22:28:40.1532152Z",
+    "ExpiresUtc": "2026-11-16T22:28:40.1532157Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "99d6f162c2a74126dec74510a75b36466755f9548dc425cb9505c7b3c38056c0",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile users.admin",
+    "CreatedUtc": "2026-11-09T22:29:16.1302111Z",
+    "ExpiresUtc": "2026-11-16T22:29:16.1302113Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "d4ef30591ccad2c7ad5725bc761da59e110e8adc4f24e3923e10ee2aab2415c9",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile users.admin",
+    "CreatedUtc": "2026-11-09T22:30:05.4500017Z",
+    "ExpiresUtc": "2026-11-16T22:30:05.4500019Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "46e3cfdb0cc6a01c3400fecea74c4207a787cc30ce297cb77325a24dc1f53434",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile users.admin",
+    "CreatedUtc": "2026-11-09T22:33:23.0553899Z",
+    "ExpiresUtc": "2026-11-16T22:33:23.05539Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "7e676f64e2f2d89cd9a158538a667fa6e19cd25d8923acabf80ba91572a70f94",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile users.admin",
+    "CreatedUtc": "2026-11-09T22:55:48.8395697Z",
+    "ExpiresUtc": "2026-11-16T22:55:48.8395698Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "49c2dc187d6e76d613edefbd990ba8bed7aee56502347d0e125685f05a04866b",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile users.admin",
+    "CreatedUtc": "2026-11-09T22:55:59.847968Z",
+    "ExpiresUtc": "2026-11-16T22:55:59.8479681Z",
+    "RevokedUtc": "2026-11-09T22:56:11.3404547Z"
+  }
+]

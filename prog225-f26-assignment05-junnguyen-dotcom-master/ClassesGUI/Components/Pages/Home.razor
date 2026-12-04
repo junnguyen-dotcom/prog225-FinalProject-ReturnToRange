@@ -1,0 +1,14 @@
+@page "/"
+@inject UserSession session
+
+<h1>User Portal</h1>
+
+@if (session.IsLoggedIn)
+{
+	<p>Welcome back, @session.CurrentUser!.FName (@session.CurrentUser.Username)!</p>
+}
+else
+{
+	<p>Please <a href="/login">log in</a> or <a href="/register">register</a></p>
+}
+

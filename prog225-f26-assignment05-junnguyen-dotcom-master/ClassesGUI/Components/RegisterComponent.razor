@@ -1,0 +1,46 @@
+@inject UserApiClient api
+@inject NavigationManager nav
+
+<h3>Register</h3>
+Username:
+<input type="text" @bind="username"/>
+<br/>
+Email:
+<input type="email" @bind="email" />
+<br />
+Password:
+<input type="password" @bind="password"/>
+<br />
+Confirm Password:
+<input type="password" @bind="confirmPassword"/>
+<br />
+<button @onclick="RegisterMethod">Register</button>
+<br/>
+<p>@errorMessages</p>
+
+@code {
+    string errorMessages = "";
+    string username = "";
+    string email = "";
+    string password = "";
+    string confirmPassword = "";
+
+    public async Task RegisterMethod()
+    {
+        if(password != confirmPassword)
+        {
+            errorMessages = "Passwords don't match";
+            return;
+        }
+        Result r = await api.RegisterAsync(username, password, email);
+
+        if (!r.Success)
+        {
+            //The SERVER now tells us why (taken, too short, bad chacters....)
+            errorMessages = r.Message;
+            return;
+        }
+        nav.NavigateTo("/login");
+    }
+
+}

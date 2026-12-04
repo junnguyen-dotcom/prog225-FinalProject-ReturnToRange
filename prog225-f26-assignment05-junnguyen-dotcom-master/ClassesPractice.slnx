@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="ClassesGUI/ClassesGUI.csproj" Id="565aeb61-7499-4801-bc5a-99fd77ba8c5a">
+    <Deploy Solution="Debug|*" />
+  </Project>
+  <Project Path="ClassesPractice/ClassesPractice.csproj" />
+  <Project Path="UserApi/UserApi.csproj" />
+  <Project Path="UserProject/UserProject.csproj" Id="106ac51d-b765-49e4-8092-90fe6449e68f" />
+</Solution>

@@ -1,0 +1,13 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+# ...except this one: it makes Visual Studio run the GUI on "Windows Machine" instead of Android
+!ClassesGUI/ClassesGUI.csproj.user
+
+# User accounts the apps write while you test (one JSON file per user)
+Users/

@@ -1,0 +1,83 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using UserApi.Api;
+using UserApi.OAuth;
+using UserProject;
+
+var builder = WebApplication.CreateBuilder(args);
+
+//-------- Settings + JSON data folder --------
+OAuthOptions oauth = builder.Configuration.GetSection("OAuth").Get<OAuthOptions>() ?? new OAuthOptions();
+
+string dataFolder = Path.Combine(builder.Environment.ContentRootPath, oauth.DataFolder);
+byte[] signingKey = SigningKeyStore.LoadOrCreate(dataFolder);
+
+//-------- Our JSON "database" ------------
+// Same UserManagement class the MAUI app and console app use!
+builder.Services.AddSingleton(new UserManagement(Path.Combine(dataFolder, "Users")));
+builder.Services.AddSingleton(new ClientStore(dataFolder));
+builder.Services.AddSingleton(new RefreshTokenStore(dataFolder, oauth.RefreshTokenDays));
+builder.Services.AddSingleton(new JwtTokenService(signingKey, oauth));
+
+//---------Lab 4: CHECK the tokens we hand out----------
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+{
+    //Keep claim names exactly as we wrote them ("sub", "role", "scope")
+    options.MapInboundClaims = false;
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidIssuer = oauth.Issuer,   //must match "iss"
+        ValidAudience = oauth.Audience,  //must match "aud"
+        IssuerSigningKey = new SymmetricSecurityKey(signingKey), // same key that signed it
+        ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+        NameClaimType = "sub",
+        RoleClaimType = "role",
+        ClockSkew = TimeSpan.FromSeconds(30) //default is 5 minutes !
+    };
+});
+
+//Policies = named rules we can attach to endpoints
+builder.Services.AddAuthorizationBuilder().AddPolicy("profile", p => p
+.RequireAuthenticatedUser()
+.RequireAssertion(ctx => HasScope(ctx.User, "profile")))
+    .AddPolicy("admin", p => p
+    .RequireAuthenticatedUser()
+    .RequireRole("admin")
+    .RequireAssertion(ctx => HasScope(ctx.User, "users.admin")))
+    .AddPolicy("users.read", p => p
+    .RequireAuthenticatedUser()
+    .RequireAssertion(ctx => HasScope(ctx.User, "users.read")
+    || (ctx.User.IsInRole("admin") && HasScope(ctx.User, "users.admin"))));
+
+var app = builder.Build();
+
+await app.Services.GetRequiredService<ClientStore>().SeedAsync();
+
+//First run only: create an admin so there is someone to log in as.
+//CHANGE THIS PASSWORD after your first login!
+UserManagement userMgmt = app.Services.GetRequiredService<UserManagement>();
+if(userMgmt.GetAllUsers().Count == 0)
+{
+    User admin = new User("admin", "ChangeMe123!", "admin@example.com", "Site", "Admin");
+    admin.Role = "admin";
+    userMgmt.CreateAccount(admin);
+}
+
+//Order matters: first figure out WHO you are, then WHAT you may do
+app.UseAuthentication();
+app.UseAuthorization();
+
+
+app.MapGet("/", () => "UserApi is running. POST /oauth/token to get a token.");
+app.MapOAuthEndpoints();
+app.MapUserEndpoints();
+
+app.Run();
+
+//"scope" is one space-separated string, e.g "profile users.admin"
+static bool HasScope(ClaimsPrincipal user, string scope)
+{
+    string scopes = user.FindFirstValue("scope") ?? "";
+    return scopes.Split(' ').Contains(scope);
+}

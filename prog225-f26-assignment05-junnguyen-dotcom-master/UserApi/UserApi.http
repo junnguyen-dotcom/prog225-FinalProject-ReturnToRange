@@ -1,0 +1,93 @@
+﻿@host = http://localhost:5200
+
+###1.Password grant: log in as the seeded admin (from the MAUI app's point of view)
+# @name login
+POST {{host}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=classes-gui&username=admin&password=ChangeMe123!&scope=profile users.admin
+
+
+### 2. Refresh grant: trade the refresh token for a NEW pair (try running it twice!)
+POST {{host}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=refresh_token&client_id=classes-gui&refresh_token={{login.response.body.$.refresh_token}}
+
+
+### 3. Wrong password -> 400 invalid_grant
+POST {{host}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=classes-gui&username=admin&password=nope
+
+### 4. Client credentials grant: a robot, no user involved (Basic auth = report-bot: report-bot-secret)
+POST {{host}}/oauth/token
+Authorization: Basic cmVwb3J0LWJvdDpyZXBvcnQtYm90LXNlY3JldA==
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&scope=users.read
+
+### 5. The GUI client is NOT allowed to use client_credentials -> 400 unauthorized_client
+POST {{host}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=classes-gui
+
+### 6. Logout: revoke the refresh token
+POST {{host}}/oauth/revoke
+Content-Type: application/x-www-form-urlencoded
+
+client_id=classes-gui&token={{login.response.body.$.refresh_token}}
+
+##################################################################
+# Lab 4: the protected user API
+# Run request 1 (login) first; the requests below reuse its token.
+##################################################################
+
+### 7. No token at all -> 401 Unauthorized
+GET {{host}}/api/users/me
+
+### 8. Register a new user (no token needed) -> 201 Created
+POST {{host}}/api/users/
+Content-Type: application/json
+
+{ "username": "bob", "password": "bobpass123", "email": "bob@example.com" }
+
+### 9. Who am I? -> 200 with a UserDto (notice: no password hash!)
+GET {{host}}/api/users/me
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 10. Update my profile
+PUT {{host}}/api/users/me
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "fName": "Site", "lName": "Administrator", "email": "admin@example.com" }
+
+### 11. List everyone (admin only)
+GET {{host}}//api/users/
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 12. Promote bob to admin (admin only)
+PUT {{host}}/api/users/bob
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "fName:" "Bob", "lName": "Smith", "email": "bob@example.com", "role": "admin" }
+
+### 13. The robot: get a client_credentials token...
+# @name bot
+POST {{host}}/oauth/token
+Authorization: Basic cmVwb3J0LWJvdDpyZXBvcnQtYm90LXNlY3JldA==
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials
+
+### 14... it CAN list users (scope users.read) -> 200
+GET {{host}}/api/users/
+Authorization: Bearer {{bot.response.body.$.access_token}}
+
+### 15.... but it has no "profile" scope, so me is forbidden -> 403
+GET {{host}}/api/users/me
+Authorization: Bearer {{bot.response.body.$.access_token}}

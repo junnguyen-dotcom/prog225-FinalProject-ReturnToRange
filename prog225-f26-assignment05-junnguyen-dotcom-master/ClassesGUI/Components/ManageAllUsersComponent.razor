@@ -1,0 +1,96 @@
+@inject UserApiClient api
+@inject UserSession session
+
+<h3>Manage All Users</h3>
+
+@if (!session.IsAdmin)
+{
+    <p>Only administrators can see this page.</p>
+}
+else
+{
+    <p>@message</p>
+    @foreach(EditableUser u in lstUsers)
+    {
+        <div class="border roundered p-2 mb-2">
+            @*Username is the FILE NAME, so it is read-only here*@
+            <stong>@u.Username></stong> (@u.Role)
+            <p>First / Last name:</p>
+            <input type="text" @bind="u.FName"/>
+            <input type="text" @bind="u.LName" />
+            <p>Email:</p>
+            <input type="email" @bind="u.Email" />
+            <p>Role: </p>
+            <select @bind="u.Role">
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+            </select>
+            <br/>
+            <button @onclick="() =>UpdateUserClick(u)">Update</button>
+            <button @onclick="() => ResetPasswordClick(u)">Reset password to "changeme123"</button>
+
+            @if(u.Username != session.CurrentUser?.Username)
+            {
+                <button class="btn btn-danger btn-sm" @onclick="() => DeleteUserClick(u)">Delete</button>
+            }
+            
+        </div>
+    }
+}
+
+}
+
+@code {
+    //UUserDto is read-only, so the edit form uses this small mutable copy
+    class EditableUser
+    {
+        public string Username { get; set; } = "";
+        public string FName { get; set; } = "";
+        public string LName { get; set; } = "";
+        public string Email { get; set; } = "";
+        public string Role { get; set; } = "user";
+        public UserDto ToDto() => new(Username, Email, FName, LName, Role);
+    }
+
+    List<EditableUser> lstUsers = new();
+    string message = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Reload();
+    }
+
+    async Task Reload()
+    {
+        if(!session.IsAdmin)
+        {
+            return;
+        }
+        //GET/ api/users (needs role=admin AND scope users.admin)
+        List<UserDto> all = await api.GetAllAsync();
+        lstUsers = all.Select(d => new EditableUser
+            {
+                Username = d.Username,
+                FName = d.FName,
+                LName = d.LName,
+                Email = d.Email,
+                Role = d.Role
+            }).ToList();
+    }
+
+    async Task UpdateUserClick(EditableUser x)
+    {
+        message = (await api.AdminUpdateAsync(x.ToDto())).Message;
+    }
+
+    async Task ResetPasswordClick(EditableUser x)
+    {
+        message = (await api.AdminResetPasswordAsync(x.Username, "changeme123")).Message;
+    }
+
+    async Task DeleteUserClick(EditableUser x)
+    {
+        message = (await api.AdminDeleteAsync(x.Username)).Message;
+        await Reload();
+    }
+}

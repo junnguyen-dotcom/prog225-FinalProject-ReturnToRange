@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="GalaxyRVR.Simulator/GalaxyRVR.Simulator.csproj" />
+  <Project Path="RoverApp/RoverApp/RoverApp.csproj" />
+  <Project Path="RoverConsole/RoverConsole.csproj" />
+  <Project Path="RoverProject/RoverProject.csproj" />
+</Solution>

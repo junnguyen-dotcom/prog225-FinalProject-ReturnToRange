@@ -1,0 +1,98 @@
+﻿@inject UserApiClient api
+@inject UserSession session
+@inject NavigationManager nav
+
+@if(!session.IsLoggedIn)
+{
+	<p>Please <a href="/login">log in</a> first.</p>
+}
+else if ( u == null)
+{
+	<p>Loading.....</p>
+}
+else
+{
+	<h3>Profile for @u.Username</h3>
+	<p>First Name: </p>
+	<input type="text" @bind="fname"/>
+	<p>Last Name: </p>
+	<input type="text" @bind="lname" />
+	<p>Email: </p>
+	<input type="email" @bind="email" />
+	<br/>
+	<button @onclick="SaveProfile">Save profile</button>
+	<p>@profileMessage</p>
+
+	<h4>Change password</h4>
+	<p>Current password:</p>
+	<input type="password" @bind="currentPassword" />
+	<p>New password:</p>
+	<input type="password" @bind="newPassword" />
+	<br/>
+	<button @onclick="ChangePassword">Change password</button>
+	<p>@passwordMessage</p>
+
+	<h4>Danger zone</h4>
+	<button class="btn btn-danger" @onclick="DeleteAccount">Delete my account</button>
+}
+@code {
+	UserDto? u;
+	//UserDto is a record (read-only), so we edit copies of its fields
+	string fname = "", lname = "", email = "";
+	string profileMessage = "";
+	string currentPassword = "";
+	string newPassword = "";
+	string passwordMessage = "";
+
+	protected override async Task OnInitializedAsync()
+	{
+		if(!session.IsLoggedIn)
+		{
+			return;
+		}
+		//GET /api/users/me
+		u = await api.GetMeAsync();
+		if(u != null)
+		{
+			(fname, lname, email) = (u.FName, u.LName, u.Email);	
+		}
+	}
+
+	async Task SaveProfile()
+	{
+		Result r = await api.UpdateMeAsync(fname, lname, email);
+		profileMessage = r.Message;
+		if (r.Success)
+		{
+			u = await api.GetMeAsync();
+			if(u != null)
+			{
+				session.Refresh(u);
+			}
+		}
+	}
+
+	async Task ChangePassword()
+	{
+		Result r = await api.ChangePasswordAsync(currentPassword, newPassword);
+		passwordMessage = r.Message;
+		if (r.Success)
+		{
+			currentPassword = newPassword = "";
+		}
+
+	}
+	async Task DeleteAccount()
+	{
+		Result r = await api.DeleteMeAsync();
+		if (!r.Success)
+		{
+			profileMessage = r.Message;
+			return;
+		}
+		await session.LogoutAsync();
+		nav.NavigateTo("/");
+	}
+
+	
+}

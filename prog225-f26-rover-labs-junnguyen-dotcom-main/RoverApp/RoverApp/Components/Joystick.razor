@@ -1,0 +1,40 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="joystick" @ref="_base">
+    <div class="joystick-knob" @ref="_knob"></div>
+</div>
+
+@code {
+    /// <summary>Raised with (x, y), each -1..1; y is forward.</summary>
+    [Parameter] public EventCallback<(double X, double Y)> OnMove { get; set; }
+
+    ElementReference _base, _knob;
+    DotNetObjectReference<Joystick>? _self;
+    IJSObjectReference? _handle;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        _self = DotNetObjectReference.Create(this);
+        _handle = await JS.InvokeAsync<IJSObjectReference>("rover.attachJoystick", _base, _knob, _self);
+    }
+
+    [JSInvokable]
+    public Task OnJoystick(double x, double y) => OnMove.InvokeAsync((x, y));
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_handle is not null)
+            {
+                await _handle.InvokeVoidAsync("dispose");
+                await _handle.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        _self?.Dispose();
+    }
+}
