@@ -154,6 +154,7 @@ namespace UserApi.OAuth
             if(user != null && !user.IsAdmin)
             {
                 wanted.Remove("users.admin");
+                wanted.Remove("rover.admin"); 
             }
 
             return string.Join(' ', wanted);

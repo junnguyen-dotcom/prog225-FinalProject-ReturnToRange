@@ -41,17 +41,36 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 });
 
 //Policies = named rules we can attach to endpoints
-builder.Services.AddAuthorizationBuilder().AddPolicy("profile", p => p
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("profile", p => p
 .RequireAuthenticatedUser()
 .RequireAssertion(ctx => HasScope(ctx.User, "profile")))
+
     .AddPolicy("admin", p => p
     .RequireAuthenticatedUser()
     .RequireRole("admin")
     .RequireAssertion(ctx => HasScope(ctx.User, "users.admin")))
+
     .AddPolicy("users.read", p => p
     .RequireAuthenticatedUser()
     .RequireAssertion(ctx => HasScope(ctx.User, "users.read")
-    || (ctx.User.IsInRole("admin") && HasScope(ctx.User, "users.admin"))));
+    || (ctx.User.IsInRole("admin") && HasScope(ctx.User, "users.admin"))))
+
+     //Rover read enpoints (such as status and telemetry) require a signed-in user
+     //whose access token includes the "rover.read" and "rover.drive" scopes. The "rover.drive" scope is for endpoints that actually move the rover.   
+     .AddPolicy("rover.read", p => p
+        .RequireAuthenticatedUser()
+        .RequireAssertion(ctx => HasScope(ctx.User, "rover.read")))
+    .AddPolicy("rover.drive", p => p
+        .RequireAuthenticatedUser()
+        .RequireAssertion(ctx => HasScope(ctx.User, "rover.drive")))
+
+    .AddPolicy("rover.admin", p => p
+        .RequireAuthenticatedUser()
+        .RequireRole("admin")
+        .RequireAssertion(ctx => HasScope(ctx.User, "rover.admin")));
+
+
 
 var app = builder.Build();
 if(app.Environment.IsDevelopment())
