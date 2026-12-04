@@ -6,6 +6,9 @@ using UserApi.OAuth;
 using UserProject;
 
 var builder = WebApplication.CreateBuilder(args);
+//Add services to the container.
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
 
 //-------- Settings + JSON data folder --------
 OAuthOptions oauth = builder.Configuration.GetSection("OAuth").Get<OAuthOptions>() ?? new OAuthOptions();
@@ -51,6 +54,11 @@ builder.Services.AddAuthorizationBuilder().AddPolicy("profile", p => p
     || (ctx.User.IsInRole("admin") && HasScope(ctx.User, "users.admin"))));
 
 var app = builder.Build();
+if(app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 await app.Services.GetRequiredService<ClientStore>().SeedAsync();
 
