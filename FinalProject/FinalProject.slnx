@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="../prog225-f26-assignment05-junnguyen-dotcom-master/UserApi/UserApi.csproj" />
+  <Project Path="../prog225-f26-assignment05-junnguyen-dotcom-master/UserProject/UserProject.csproj" />
+  <Project Path="../prog225-f26-rover-labs-junnguyen-dotcom-main/RoverProject/RoverProject.csproj" />
+</Solution>
