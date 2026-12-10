@@ -35,7 +35,7 @@ namespace UserProject
         //This stops usernames like "../../Windows/evil" from escaping our folder!
         public static bool IsValidUsername(string ? username)
         {
-            return username != null && Regex.IsMatch(username, "^[A-Za-z0-9_-]{3,32}");
+            return username != null && Regex.IsMatch(username, "^[A-Za-z0-9_-]{3,32}$");
         }
 
         //Helper method to find the full path for a user
@@ -75,7 +75,7 @@ namespace UserProject
         {
             if (!IsValidUsername(u.Username))
             {
-                return Result.Fail("Username must be 3-32 letters, numebrs, _ or _");
+                return Result.Fail("Username must be 3-32 letters, numbers, _ or -");
             }
 
             if(string.IsNullOrEmpty(u.Password) || u.Password.Length < 8)
@@ -154,7 +154,7 @@ namespace UserProject
 
             u.SetPassword(newPassword);
             Save(u);
-            return Result.Ok("Password chanegd");
+            return Result.Ok("Password changed  ");
         }
 
         //An ADMIN resets someone else's password (no old password needed)
@@ -168,7 +168,7 @@ namespace UserProject
             }
             if(newPassword.Length < 8)
             {
-                return Result.Fail("New password msut be at least 8 characters");
+                return Result.Fail("New password must be at least 8 characters");
 
             }
 

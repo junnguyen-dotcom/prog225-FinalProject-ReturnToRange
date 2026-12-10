@@ -19,14 +19,8 @@ namespace UserProject
         public static string getHashSha256(string text)
         {
             byte[] bytes = Encoding.Unicode.GetBytes(text);
-            SHA256Managed hashstring = new SHA256Managed();
-            byte[] hash = hashstring.ComputeHash(bytes);
-            string hashString = string.Empty;
-            foreach (byte x in hash)
-            {
-                hashString += String.Format("{0:x2}", x);
-            }
-            return hashString;
+            byte[] hash = SHA256.HashData(bytes);
+            return Convert.ToHexStringLower(hash);
         }
 
         //Creates a salted hash in the form: pbdkf2$100000$<salt base64>$<hash base64>

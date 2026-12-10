@@ -1,6 +1,8 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
+using System.Security.Claims;
+using UserApi;
 using UserApi.Api;
 using UserApi.OAuth;
 using UserProject;
@@ -8,7 +10,24 @@ using UserProject;
 var builder = WebApplication.CreateBuilder(args);
 //Add services to the container.
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Name = "Authorization",
+        In = ParameterLocation.Header
+    });
+
+    options.AddSecurityRequirement(document =>
+    new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference("Bearer", document)] =
+            new List<string>()
+    });
+});
 
 //-------- Settings + JSON data folder --------
 OAuthOptions oauth = builder.Configuration.GetSection("OAuth").Get<OAuthOptions>() ?? new OAuthOptions();
@@ -22,6 +41,8 @@ builder.Services.AddSingleton(new UserManagement(Path.Combine(dataFolder, "Users
 builder.Services.AddSingleton(new ClientStore(dataFolder));
 builder.Services.AddSingleton(new RefreshTokenStore(dataFolder, oauth.RefreshTokenDays));
 builder.Services.AddSingleton(new JwtTokenService(signingKey, oauth));
+builder.Services.AddSingleton<RoverManager>(); 
+//Thursday : add a RoverManager singleton to the DI container, so we can inject it into endpoints that need it
 
 //---------Lab 4: CHECK the tokens we hand out----------
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
@@ -99,6 +120,8 @@ app.UseAuthorization();
 app.MapGet("/", () => "UserApi is running. POST /oauth/token to get a token.");
 app.MapOAuthEndpoints();
 app.MapUserEndpoints();
+app.MapGet("/api/rovers", (RoverManager manager) => manager.RoverIds)
+    .RequireAuthorization("rover.read");
 
 app.Run();
 
