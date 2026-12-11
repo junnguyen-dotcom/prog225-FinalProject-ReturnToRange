@@ -42,6 +42,8 @@ namespace UserApi
             // Requirement 4: opt in to the simulator-first shortcut rather than enabling it on every rover.
             public bool ShortcutEnabled { get; init; }
             public DateTime? LastDriverCommandUtc { get; set; }
+            // Requirement 6: retain the last driver even when the ordinary drive lock is released.
+            public string? LastDriverUserId { get; set; }
             public List<RoverPose> Trail { get; } = new();
             public bool ReturnAttempted { get; set; }
             public bool IsReturning { get; set; }
@@ -221,7 +223,7 @@ namespace UserApi
         }
 
         // Sends a drive command unless another user still holds the active control window.
-        public bool TryDrive(string id, string userId, int left, int right)
+        public bool TryDrive(string id, string userId, int left, int right, bool isAdmin)
         {
             if (!TryGetRover(id, out Rover? rover) || rover is null)
                 return false;
@@ -229,16 +231,25 @@ namespace UserApi
             lock (_driveLock)
             {
                 DateTime now = DateTime.UtcNow;
+                RoverWatchdogState watchdog = _watchdogs[id];
 
-                // A different user may take control only after the current driver goes quiet.
-                if (_driveOwners.TryGetValue(id, out DriveOwner? owner) &&
+                // Requirement 6: only the original driver or an admin may interrupt a return.
+                if (watchdog.IsReturning &&
+                    !isAdmin &&
+                    !string.Equals(watchdog.LastDriverUserId, userId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                // Outside a return, keep the existing short manual-control window.
+                if (!watchdog.IsReturning &&
+                    _driveOwners.TryGetValue(id, out DriveOwner? owner) &&
                     !string.Equals(owner.UserId, userId, StringComparison.Ordinal) &&
                     now - owner.LastCommandUtc < Rover.DriveTimeout)
                 {
                     return false;
                 }
 
-                RoverWatchdogState watchdog = _watchdogs[id];
                 bool wasReturning = watchdog.IsReturning;
                 CancelReturn(watchdog);
 
@@ -262,6 +273,7 @@ namespace UserApi
 
                 DateTime commandTime = DateTime.UtcNow;
                 watchdog.LastDriverCommandUtc = commandTime;
+                watchdog.LastDriverUserId = userId;
                 _driveOwners[id] = new DriveOwner
                 {
                     UserId = userId,

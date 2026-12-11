@@ -7,6 +7,23 @@ Content-Type: application/x-www-form-urlencoded
 
 grant_type=password&client_id=classes-gui&username=admin&password=ChangeMe123!&scope=profile%20rover.read%20rover.drive
 
+### Create user B
+POST {{host}}/api/users/
+Content-Type: application/json
+
+{
+  "username": "userB",
+  "password": "password",
+  "email": "studentB@example.com"
+}
+
+### Testing requirement 6 the original driver can take control back
+# @name loginB
+POST {{host}}/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=classes-gui&username=userB&password=password&scope=profile%20rover.read%20rover.drive
+
 ### List configured rovers
 GET {{host}}/api/rovers
 Authorization: Bearer {{login.response.body.$.access_token}}
@@ -22,6 +39,17 @@ Authorization: Bearer {{login.response.body.$.access_token}}
 ### Drive the simulator
 POST {{host}}/api/rovers/simulator-1/drive
 Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{
+  "left": 20,
+  "right": 20
+}
+
+### Testing requirement 6 the original driver can take control back
+### Drive the simulator
+POST {{host}}/api/rovers/simulator-1/drive
+Authorization: Bearer {{loginB.response.body.$.access_token}}
 Content-Type: application/json
 
 {

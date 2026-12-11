@@ -194,8 +194,8 @@ app.MapPost("/api/rovers/{id}/drive",
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        // A false result means a different user still has control; return HTTP 409.
-        if (!manager.TryDrive(id, userId, command.Left, command.Right))
+        // Requirement 6: use the token's admin role when checking who may take over a return.
+        if (!manager.TryDrive(id, userId, command.Left, command.Right, user.IsInRole("admin")))
             return Results.Conflict(new { error = "Another driver currently controls this rover." });
 
         return Results.Ok(new { id, command.Left, command.Right });
