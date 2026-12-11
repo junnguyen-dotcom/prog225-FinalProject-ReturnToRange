@@ -49,6 +49,9 @@ builder.Services.AddSingleton(new DriveLog(Path.Combine(dataFolder, "drive-log.j
 builder.Services.AddSingleton(new PoseTrailLog(Path.Combine(dataFolder, "pose-trail.jsonl")));
 // Requirement 7: save each automatic return and its outcome in the Data folder.
 builder.Services.AddSingleton(new ReturnHistoryLog(Path.Combine(dataFolder, "return-history.jsonl")));
+// Extension: keep notification read receipts separate from the return history.
+builder.Services.AddSingleton(services => new ReturnNotificationFeed(
+    services.GetRequiredService<ReturnHistoryLog>(), Path.Combine(dataFolder, "notification-reads.jsonl")));
 builder.Services.AddSingleton<CameraTicketStore>();
 builder.Services.AddSingleton<CameraStreamHub>();
 builder.Services.AddSingleton<RoverManager>(); 
@@ -132,6 +135,29 @@ app.MapGet("/", () => "UserApi is running. POST /oauth/token to get a token.");
 app.MapOAuthEndpoints();
 //Register the API routes for user-related operations.
 app.MapUserEndpoints(); 
+
+// Extension: allow each driver to poll their own return notifications.
+app.MapGet("/api/notifications", (bool? unreadOnly, ClaimsPrincipal user, ReturnNotificationFeed feed) =>
+{
+    string? driver = user.FindFirstValue("sub");
+    if (string.IsNullOrWhiteSpace(driver))
+        return Results.Unauthorized();
+    return Results.Ok(feed.GetForDriver(driver, unreadOnly ?? false));
+}).RequireAuthorization("rover.read")
+  .WithSummary("List the signed-in driver's return notifications")
+  .WithDescription("Requires the rover.read scope. Set unreadOnly to true to show unread notifications.");
+
+// Extension: marking one event as read never changes another driver's feed.
+app.MapPost("/api/notifications/{returnId:guid}/{eventName}/read",
+    (Guid returnId, string eventName, ClaimsPrincipal user, ReturnNotificationFeed feed) =>
+    {
+        string? driver = user.FindFirstValue("sub");
+        if (string.IsNullOrWhiteSpace(driver))
+            return Results.Unauthorized();
+        return feed.MarkRead(driver, returnId, eventName) ? Results.NoContent() : Results.NotFound();
+    }).RequireAuthorization("rover.read")
+      .WithSummary("Mark a return notification as read")
+      .WithDescription("Requires the rover.read scope. Only the original driver can mark their notification.");
 
 //Register GET /api/rovers.
 //ASP.Net Core supplies the shared RoverManager from depenedency injection.
