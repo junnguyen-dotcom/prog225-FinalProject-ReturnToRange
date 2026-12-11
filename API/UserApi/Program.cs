@@ -45,6 +45,8 @@ builder.Services.AddSingleton(new RefreshTokenStore(dataFolder, oauth.RefreshTok
 builder.Services.AddSingleton(new JwtTokenService(signingKey, oauth));
 // Store the runtime drive log in the API's Data folder.
 builder.Services.AddSingleton(new DriveLog(Path.Combine(dataFolder, "drive-log.jsonl")));
+// Store the estimated rover trail beside the other runtime data.
+builder.Services.AddSingleton(new PoseTrailLog(Path.Combine(dataFolder, "pose-trail.jsonl")));
 builder.Services.AddSingleton<CameraTicketStore>();
 builder.Services.AddSingleton<CameraStreamHub>();
 builder.Services.AddSingleton<RoverManager>(); 
@@ -151,7 +153,8 @@ app.MapGet("/api/rovers/{id}/status", (string id, RoverManager manager) =>
         rover.IsConnected,         //Whether the API is connected to this rover
         rover.Host,                //The configured host, e.g "localhost"
         rover.FramesReceived,      // Number of telemetry frames received
-        rover.BadFrames            //Number of invalid/dropped frames.
+        rover.BadFrames,           //Number of invalid/dropped frames.
+        estimatedPose = rover.EstimatedPose //Null until this rover has calibration measurements configured.
     });
     //Both the success and not-found responses require the "rover.read" scope.
 }).RequireAuthorization("rover.read");

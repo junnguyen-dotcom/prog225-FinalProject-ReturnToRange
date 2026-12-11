@@ -23,12 +23,16 @@ namespace RoverProject
 
         private readonly RoverConnection _connection = new();
         private readonly TelemetryDecoder _decoder;
+        private readonly PoseEstimator? _poseEstimator;
+        private readonly object _driveStateLock = new();
         private CancellationTokenSource? _cts;
         private Task? _sendLoop;
         private DateTime _lastDrive = DateTime.MinValue;
 
-        public Rover()
+        public Rover(RoverCalibration? calibration = null)
         {
+            // A rover without measured calibration has no defensible pose estimate.
+            _poseEstimator = calibration is null ? null : new PoseEstimator(calibration);
             Sensors = [Distance, IrLeft, IrRight, Battery];
             Actuators = [Motors, Tilt, Headlight, Lights];
             _decoder = new TelemetryDecoder(Sensors);
@@ -67,11 +71,20 @@ namespace RoverProject
         public RoverInfo? Info => _connection.Info;
         public int FramesReceived => _connection.FramesReceived;
         public int BadFrames => _connection.FramesDropped + _decoder.BadFrames;
+        public RoverPose? EstimatedPose
+        {
+            get
+            {
+                lock (_driveStateLock)
+                    return _poseEstimator?.Pose;
+            }
+        }
 
         ///<summary>Raised after every telemetry frame, once all sensors are updated. Runs on a background thread.</summary>
         public event Action? TelemetryUpdated;
         public event Action<RoverInfo>? InfoReceived;
         public event Action<string>? Disconnected;
+        public event Action<RoverPose>? EstimatedPoseUpdated;
 
         //when await rover.ConnectAsync(host) is called from program.cs, this method runs
         public async Task ConnectAsync(string host, CancellationToken ct = default) 
@@ -92,12 +105,49 @@ namespace RoverProject
         ///</summary>
         public void Drive(int left, int right)
         {
-            _lastDrive = DateTime.UtcNow;
-            Motors.Drive(left, right);
+            RoverPose? updatedPose;
+            lock (_driveStateLock)
+            {
+                DateTime now = DateTime.UtcNow;
+                // Account for the previous motor command before replacing its power values.
+                updatedPose = UpdateEstimatedPose(now);
+                _lastDrive = now;
+                Motors.Drive(left, right);
+            }
+            if (updatedPose is not null)
+                EstimatedPoseUpdated?.Invoke(updatedPose);
         }
 
         ///<summary>Stop the motors. Never throws, and works whether or not we are connected.</summary>
-        public void Stop() => Motors.Stop();
+        public void Stop()
+        {
+            RoverPose? updatedPose;
+            lock (_driveStateLock)
+            {
+                updatedPose = UpdateEstimatedPose(DateTime.UtcNow);
+                _lastDrive = DateTime.MinValue;
+                Motors.Stop();
+            }
+            if (updatedPose is not null)
+                EstimatedPoseUpdated?.Invoke(updatedPose);
+        }
+
+        private RoverPose? UpdateEstimatedPose(DateTime now)
+        {
+            if (_poseEstimator is null || _lastDrive == DateTime.MinValue)
+                return null;
+
+            TimeSpan duration = now - _lastDrive;
+            if (duration < TimeSpan.Zero)
+                duration = TimeSpan.Zero;
+            if (duration > DriveTimeout)
+                duration = DriveTimeout;
+
+            RoverPose previousPose = _poseEstimator.Pose;
+            _poseEstimator.Apply(Motors.Left, Motors.Right, duration);
+            RoverPose currentPose = _poseEstimator.Pose;
+            return currentPose == previousPose ? null : currentPose;
+        }
 
         //Commands down: every tick, one frame with every actuator's current value.
         private async Task SendLoopAsync(CancellationToken ct)
@@ -107,10 +157,21 @@ namespace RoverProject
             {
                 while(await timer.WaitForNextTickAsync(ct))
                 {
-                    if (Motors.IsMoving && DateTime.UtcNow - _lastDrive > DriveTimeout)
+                    RoverPose? updatedPose = null;
+                    lock (_driveStateLock)
                     {
-                        Motors.Stop();
+                        DateTime now = DateTime.UtcNow;
+                        if (Motors.IsMoving && _lastDrive != DateTime.MinValue &&
+                            now - _lastDrive > DriveTimeout)
+                        {
+                            // The dead-man timer stops movement at DriveTimeout, not at the next command.
+                            updatedPose = UpdateEstimatedPose(_lastDrive + DriveTimeout);
+                            _lastDrive = DateTime.MinValue;
+                            Motors.Stop();
+                        }
                     }
+                    if (updatedPose is not null)
+                        EstimatedPoseUpdated?.Invoke(updatedPose);
                     //This line takes Actuators = [Motors, Tilt, Headlight, Lights] and creates one frame containing all 4 actuators.
                     await _connection.SendAsync(Actuator.ToFrame([.. Actuators])); 
                 }
