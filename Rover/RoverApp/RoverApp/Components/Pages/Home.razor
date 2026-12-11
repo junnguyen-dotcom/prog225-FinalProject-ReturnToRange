@@ -1,248 +1,267 @@
 @page "/"
+@using RoverApp.Services
 @implements IAsyncDisposable
-@inject Rover Rover
-@inject IJSRuntime JS
+@inject RoverApiClient Api
 
-@* PROVIDED page: everything it knows about the rover comes from YOUR Rover class. *@
 
-<header class="topbar">
-    <div class="brand">
-        <span class="status-dot @(Rover.IsConnected ? "connected" : _connecting ? "connecting" : "disconnected")"></span>
-        <strong>@(Rover.Info?.Name ?? "Rover")</strong>
-        <span class="muted">@(Rover.IsConnected ? $"connected to {Rover.Host}" : _connecting ? "connecting..." : "not connected")</span>
-    </div>
-    <div class="connect">
-        <input class="form-control form-control-sm host" @bind="_host" placeholder="Host" disabled="@(_connecting || Rover.IsConnected)" />
-        @if (!Rover.IsConnected)
+@*Friday 11*@
+@if (!_loggedIn)
+{
+    <h2>Sign in to Rover API</h2>
+
+    <form @onsubmit="LoginAsync" @onsubmit:preventDefault="true">
+        <label>Username</label>
+        <input class="form-control" @bind="_username" autocomplete="username" />
+
+        <label>Password</label>
+        <input class="form-control" type="password"
+               @bind="_password" autocomplete="current-password" />
+
+        <button class="btn btn-primary mt-2" type="submit" disabled="@_busy">
+            Log in
+        </button>
+    </form>
+}
+else
+{
+    <h2>Rover API</h2>
+
+    <label for="rover">Choose a rover</label>
+    <select id="rover" class="form-select" @bind="_roverId">
+        @foreach (string id in _roverIds)
         {
-            <button class="btn btn-sm btn-outline-light" @onclick='() => _host = "localhost"' disabled="@_connecting">Simulator</button>
-            <button class="btn btn-sm btn-outline-light" @onclick='() => _host = "192.168.4.1"' disabled="@_connecting">Rover</button>
-            <button class="btn btn-sm btn-primary" @onclick="ConnectAsync" disabled="@_connecting">Connect</button>
+            <option value="@id">@id</option>
         }
-        else
-        {
-            <button class="btn btn-sm btn-outline-light" @onclick="DisconnectAsync">Disconnect</button>
-        }
+    </select>
+
+    <button class="btn btn-outline-primary mt-2" @onclick="RefreshAsync">
+        Refresh status and telemetry
+    </button>
+
+    <button class="btn btn-outline-info" @onclick="StartCameraAsync">
+        Start camera
+    </button>
+
+    <VideoFeed StreamUrl="@_cameraStreamUrl" />
+
+    @if (_status is not null)
+    {
+        <p>
+            Connected: @_status.IsConnected |
+            Host: @_status.Host |
+            Frames: @_status.FramesReceived |
+            Bad frames: @_status.BadFrames
+        </p>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_telemetryJson))
+    {
+        <h4>Telemetry</h4>
+        <pre>@_telemetryJson</pre>
+    }
+
+    <div class="panel drive">
+        <Joystick OnMove="OnJoystickMove" />
+
+        <label>
+            Speed: @_maxPower%
+            <input type="range" min="20" max="100"
+                   @bind="_maxPower" @bind:event="oninput" />
+        </label>
+
+        <button class="btn btn-danger" @onclick="StopAsync">STOP</button>
+        <button class="btn btn-outline-light" @onclick="LogoutAsync">Log out</button>
     </div>
-</header>
+
+    <p>Move the joystick to drive. Commands are renewed while it is moving.</p>
+}
 
 @if (_error is not null)
 {
     <div class="error">@_error</div>
 }
 
-<div class="layout">
-    <VideoFeed Camera="@(Rover.IsConnected ? Rover.Camera : null)">
-        <div class="hud">
-            <span>@Rover.Distance.Describe()</span>
-            <span class="@(Rover.IrLeft.ObstacleDetected ? "alert" : "")">&#9664; IR</span>
-            <span class="@(Rover.IrRight.ObstacleDetected ? "alert" : "")">IR &#9654;</span>
-            <span class="@(Rover.Battery.IsLow ? "alert" : "")">@(Rover.Battery.HasReading ? Rover.Battery.Describe() : "battery -")</span>
-        </div>
-    </VideoFeed>
-
-    <section class="controls">
-        <div class="panel drive">
-            <Joystick OnMove="OnJoystickMove" />
-            <div class="drive-side">
-                <label>Speed <span>@_maxPower%</span></label>
-                <input type="range" min="20" max="100" @bind="_maxPower" @bind:event="oninput" />
-                <label>Motors</label>
-                <div class="motors">@Rover.Motors.Describe()</div>
-                <button class="btn btn-danger stop" @onclick="StopAll">STOP</button>
-            </div>
-        </div>
-
-        <div class="panel">
-            <label>Camera tilt <span>@Rover.Tilt.Angle&deg;</span></label>
-            <input type="range" min="@TiltServo.MinAngle" max="@TiltServo.MaxAngle" value="@Rover.Tilt.Angle"
-                   @oninput="OnTiltInput" />
-        </div>
-
-        <div class="panel row-panel">
-            <label class="toggle">
-                <input type="checkbox" checked="@Rover.Headlight.IsOn" @onchange="e => Rover.Headlight.Set((bool)e.Value!)" />
-                Headlight
-            </label>
-            <label class="toggle">
-                Lights
-                <input type="color" value="#ff5000" @onchange="OnColorChanged" />
-            </label>
-            <button class="btn btn-sm btn-outline-info" @onclick="SnapshotAsync" disabled="@(!Rover.IsConnected)">Snapshot</button>
-        </div>
-        @if (_snapshot is not null)
-        {
-            <p class="muted hint">Saved @_snapshot</p>
-        }
-
-        <p class="muted hint">Drag the joystick, or hold WASD / arrow keys. Space stops.</p>
-    </section>
-</div>
-
 @code {
-    string _host = Preferences.Default.Get("host", RoverConnection.SimulatorHost);
-    bool _connecting;
+    string _username = "";
+    string _password = "";
+    string[] _roverIds = Array.Empty<string>();
+    string _roverId = "";
     string? _error;
-    string? _snapshot;
+    bool _loggedIn;
+    bool _busy;
     int _maxPower = 60;
-    int _left, _right;     // what the joystick asks for right now
+    int _left;
+    int _right;
 
-    DotNetObjectReference<Home>? _self;
-    IJSObjectReference? _keyboard;
+    // Holds the latest API status and sensor response for display.
+    RoverStatus? _status;
+    string? _telemetryJson;
+
+    // Holds the ticketed stream address used by the image element.
+    string? _cameraStreamUrl;
+
     readonly CancellationTokenSource _stopping = new();
+    Task? _driveLoop;
 
     protected override void OnInitialized()
     {
-        Rover.Disconnected += OnDisconnected;
-        _ = DriveLoopAsync(_stopping.Token);
-        _ = RefreshLoopAsync(_stopping.Token);
+        // Start the loop; it sends commands only while logged in and moving.
+        _driveLoop = DriveLoopAsync(_stopping.Token);
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
+    async Task LoginAsync()
     {
-        if (!firstRender)
-            return;
-        _self = DotNetObjectReference.Create(this);
-        _keyboard = await JS.InvokeAsync<IJSObjectReference>("rover.attachKeyboard", _self);
-    }
-
-    async Task ConnectAsync()
-    {
-        _connecting = true;
+        _busy = true;
         _error = null;
-        Preferences.Default.Set("host", _host);
+
         try
         {
-            await Rover.ConnectAsync(_host.Trim());
+            await Api.LoginAsync(_username, _password, _stopping.Token);
+            _roverIds = await Api.GetRoverIdsAsync(_stopping.Token);
+
+            if (_roverIds.Length == 0)
+                throw new InvalidOperationException("The API has no configured rovers.");
+
+            _roverId = _roverIds[0];
+            _loggedIn = true;
+
+            await RefreshAsync();
         }
         catch (Exception ex)
         {
-            _error = $"Could not connect: {ex.Message}";
+            Api.Logout();
+            _error = $"Login failed: {ex.Message}";
         }
-        _connecting = false;
+        finally
+        {
+            _busy = false;
+        }
     }
 
-    async Task DisconnectAsync()
+    Task OnJoystickMove((double X, double Y) position) =>
+        SetJoystickAsync(position.X, position.Y);
+
+    async Task SetJoystickAsync(double x, double y)
     {
-        _left = _right = 0;
-        await Rover.DisconnectAsync();
-    }
-
-    void OnDisconnected(string reason) => InvokeAsync(() =>
-    {
-        _error = reason;
-        StateHasChanged();
-    });
-
-    // ---- Driving ----
-    void OnJoystickMove((double X, double Y) position) => SetJoystick(position.X, position.Y);
-
-    [JSInvokable]
-    public void OnJoystick(double x, double y) => SetJoystick(x, y);
-
-    [JSInvokable]
-    public void OnStop() => StopAll();
-
-    void SetJoystick(double x, double y)
-    {
+        bool wasMoving = _left != 0 || _right != 0;
         (_left, _right) = Mix(x, y, _maxPower);
-        if (_left == 0 && _right == 0)
-            Rover.Stop();
+
+        // Send a stop when the joystick returns to its center.
+        if (wasMoving && _left == 0 && _right == 0)
+            await StopAsync();
     }
 
-    void StopAll()
+    // Refresh both status and sensor readings from UserApi.
+    async Task RefreshAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_roverId))
+            return;
+
+        try
+        {
+            _status = await Api.GetStatusAsync(_roverId, _stopping.Token);
+            _telemetryJson = await Api.GetTelemetryJsonAsync(_roverId, _stopping.Token);
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = $"Could not load rover information: {ex.Message}";
+        }
+    }
+
+    // Ask UserApi for a short-lived ticket and use its stream URL.
+    async Task StartCameraAsync()
+    {
+        try
+        {
+            _cameraStreamUrl =
+                await Api.GetCameraStreamUrlAsync(_roverId, _stopping.Token);
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = $"Could not start camera: {ex.Message}";
+        }
+    }
+
+    async Task StopAsync()
     {
         _left = _right = 0;
-        Rover.Stop();
+
+        if (!_loggedIn || string.IsNullOrWhiteSpace(_roverId))
+            return;
+
+        try
+        {
+            await Api.StopAsync(_roverId, _stopping.Token);
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            _error = $"Could not stop rover: {ex.Message}";
+        }
     }
 
-    // The joystick only reports when it MOVES. Holding it still must keep the rover going,
-    // so repeat the command every 100 ms. If this page dies, the repeats stop, and the
-    // rover's own DriveTimeout stops it: the dead-man rule from Lab R4.
     async Task DriveLoopAsync(CancellationToken ct)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
-        try
-        {
-            while (await timer.WaitForNextTickAsync(ct))
-                if (_left != 0 || _right != 0)
-                    Rover.Drive(_left, _right);
-        }
-        catch (OperationCanceledException) { }
-    }
 
-    /// <summary>Joystick (x right, y forward, each -1..1) to tank-drive powers.</summary>
-    static (int Left, int Right) Mix(double x, double y, int maxPower)
-    {
-        if (Math.Sqrt(x * x + y * y) < 0.08)
-            return (0, 0);                        // a small dead zone around the centre
-        double left = y + x, right = y - x;
-        double scale = Math.Max(1, Math.Max(Math.Abs(left), Math.Abs(right)));
-        return ((int)Math.Round(left / scale * maxPower), (int)Math.Round(right / scale * maxPower));
-    }
-
-    // ---- Camera tilt, lights and snapshots ----
-    void OnTiltInput(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), out int angle))
-            Rover.Tilt.TiltTo(angle);
-    }
-
-    void OnColorChanged(ChangeEventArgs e)
-    {
-        if (RgbColor.TryParse(e.Value?.ToString(), out var color))
-            Rover.Lights.SetColor(color);
-    }
-
-    async Task SnapshotAsync()
-    {
-        if (Rover.Camera is not { } camera)
-            return;
-        try
-        {
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Rover");
-            _snapshot = await camera.SaveSnapshotAsync(folder);
-        }
-        catch (TimeoutException ex)
-        {
-            _error = ex.Message;
-        }
-    }
-
-    // Telemetry arrives 20 times a second; repaint 4 times a second instead of every time.
-    // A camera that failed (for example, someone else was watching) is tried again.
-    async Task RefreshLoopAsync(CancellationToken ct)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-        int ticks = 0;
         try
         {
             while (await timer.WaitForNextTickAsync(ct))
             {
-                if (!Rover.IsConnected)
+                if (!_loggedIn || (_left == 0 && _right == 0))
                     continue;
-                if (++ticks % 12 == 0 && Rover.Camera is { IsRunning: false } camera)
-                    camera.Start();
-                await InvokeAsync(StateHasChanged);
+
+                // Renew the command before the API's 750 ms dead-man timeout.
+                await Api.DriveAsync(_roverId, _left, _right, ct);
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Expected when the page is closing.
+        }
+        catch (Exception ex)
+        {
+            _left = _right = 0;
+            _error = $"Drive request failed: {ex.Message}";
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    static (int Left, int Right) Mix(double x, double y, int maxPower)
+    {
+        if (Math.Sqrt(x * x + y * y) < 0.08)
+            return (0, 0);
+
+        double left = y + x;
+        double right = y - x;
+        double scale = Math.Max(1, Math.Max(Math.Abs(left), Math.Abs(right)));
+
+        return (
+            (int)Math.Round(left / scale * maxPower),
+            (int)Math.Round(right / scale * maxPower));
+    }
+
+    async Task LogoutAsync()
+    {
+        await StopAsync();
+        Api.Logout();
+        _loggedIn = false;
+        _roverIds = Array.Empty<string>();
+        _roverId = "";
     }
 
     public async ValueTask DisposeAsync()
     {
-        Rover.Disconnected -= OnDisconnected;
         _stopping.Cancel();
+
+        if (_driveLoop is not null)
+            await _driveLoop;
+
         _stopping.Dispose();
-        try
-        {
-            if (_keyboard is not null)
-            {
-                await _keyboard.InvokeVoidAsync("dispose");
-                await _keyboard.DisposeAsync();
-            }
-        }
-        catch (JSDisconnectedException) { }
-        _self?.Dispose();
     }
+
 }
+
+

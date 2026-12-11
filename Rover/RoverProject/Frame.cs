@@ -40,7 +40,7 @@ namespace RoverProject
         public byte this[int index] => _payload[index];
 
         ///<summary>A copy of the payload</summary>
-        public byte[] GetPayLoad() => (byte[])_payload.Clone();
+        public byte[] GetPayload() => (byte[])_payload.Clone();
 
         ///<summary>XOR of every payload byte. The Arduino rejects a frame whose checksum is wrong.</summary>
         public byte Checksum

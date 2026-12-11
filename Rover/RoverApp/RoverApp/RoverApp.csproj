@@ -38,9 +38,5 @@
     </ItemGroup>
 
     <!-- Lab R5: the app uses your class library. -->
-    <ItemGroup>
-        <ProjectReference Include="..\..\RoverProject\RoverProject.csproj" />
-		<!--<ProjectReference Include="..\RoverProject\RoverProject.csproj" />-->
-    </ItemGroup>
 
 </Project>

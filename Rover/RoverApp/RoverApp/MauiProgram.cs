@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using RoverProject;
 using RoverApp.Services;
 
 namespace RoverApp;
@@ -26,9 +25,6 @@ public static class MauiProgram
         // Share one API client, including its access token, across the app.
         builder.Services.AddSingleton<RoverApiClient>();
 
-        // ONE Rover for the whole app. Every page that asks for a Rover
-        // (@inject Rover Rover) gets this same object, and so the same connection.
-        builder.Services.AddSingleton<Rover>();
 
 #if DEBUG
         builder.Services.AddBlazorWebViewDeveloperTools();
