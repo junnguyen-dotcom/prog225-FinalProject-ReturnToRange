@@ -1,4 +1,4 @@
-﻿@host = http://localhost:5000/swagger
+﻿@host = http://localhost:5000
 
 ### 1.Password grant: log in as the seeded admin (from the MAUI app's point of view)
 # @name login

@@ -27,7 +27,7 @@ namespace UserApi.OAuth
             var header = new Dictionary<string, object>
             {
                 ["alg"] = "HS256",
-                ["typ"] = " JWT"
+                ["typ"] = "JWT"
             };
 
             //Claims - facts about the caller that the API can trust because they're signed 

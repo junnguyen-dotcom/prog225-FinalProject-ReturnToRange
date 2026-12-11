@@ -11,3 +11,4 @@
 
 # User accounts the apps write while you test (one JSON file per user)
 Users/
+UserApi/Data/
