@@ -41,6 +41,8 @@ builder.Services.AddSingleton(new UserManagement(Path.Combine(dataFolder, "Users
 builder.Services.AddSingleton(new ClientStore(dataFolder));
 builder.Services.AddSingleton(new RefreshTokenStore(dataFolder, oauth.RefreshTokenDays));
 builder.Services.AddSingleton(new JwtTokenService(signingKey, oauth));
+// Store the runtime drive log in the API's Data folder.
+builder.Services.AddSingleton(new DriveLog(Path.Combine(dataFolder, "drive-log.jsonl")));
 builder.Services.AddSingleton<RoverManager>(); 
 //Thursday : add a RoverManager singleton to the DI container, so we can inject it into endpoints that need it
 
@@ -197,19 +199,16 @@ app.MapPost("/api/rovers/{id}/drive",
 app.MapPost("/api/rovers/{id}/stop",
     (string id, ClaimsPrincipal user, RoverManager manager) =>
     {
-        if (!manager.TryGetRover(id, out var rover) || rover is null)
-            return Results.NotFound(new { error = $"Rover '{id}' was not found." });
-
         string? userId = user.FindFirstValue("sub");
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (!manager.TryStop(id, userId))
-            return Results.Conflict(new { error = "Another driver currently controls this rover." });
+        if (!manager.StopAndRelease(id, userId))
+            return Results.NotFound(new { error = $"Rover '{id}' was not found." });
 
         return Results.Ok(new { id, stopped = true });
     })
-.RequireAuthorization("rover.drive");
+.RequireAuthorization("rover.read");
 
 app.Run();
 

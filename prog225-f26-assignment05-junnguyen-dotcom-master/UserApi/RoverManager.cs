@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using RoverProject;
+using UserApi.Api;
 
 namespace UserApi
 {
@@ -25,9 +26,11 @@ namespace UserApi
             public string UserId { get; init; } = "";
             public DateTime LastCommandUtc { get; set; }
         }
+        private readonly DriveLog _driveLog;
 
-        public RoverManager(IConfiguration configuration)
+        public RoverManager(IConfiguration configuration, DriveLog driveLog)
         {
+            _driveLog = driveLog;
             foreach (IConfigurationSection section in
                      configuration.GetSection("Rovers").GetChildren())
             {
@@ -83,35 +86,36 @@ namespace UserApi
                     return false;
                 }
 
-                // Claim or renew control, then pass the command to the Rover.
+                // Log the command, send it to the rover, then record who owns control.
+                _driveLog.Append("drive", id, userId, left, right);
+                rover.Drive(left, right);
+
                 _driveOwners[id] = new DriveOwner
                 {
                     UserId = userId,
-                    LastCommandUtc = now
+                    LastCommandUtc = DateTime.UtcNow
                 };
 
-                rover.Drive(left, right);
                 return true;
             }
+        
         }
 
-        // Stops the rover and releases control, unless another user still owns it.
-        public bool TryStop(string id, string userId)
+        // Stop the rover and release its driver lock.
+        // The API route controls who is allowed to call this method.
+        public bool StopAndRelease(string id, string userId)
         {
             if (!TryGetRover(id, out Rover? rover) || rover is null)
                 return false;
 
             lock (_driveLock)
             {
-                if (_driveOwners.TryGetValue(id, out DriveOwner? owner) &&
-                    !string.Equals(owner.UserId, userId, StringComparison.Ordinal) &&
-                    DateTime.UtcNow - owner.LastCommandUtc < Rover.DriveTimeout)
-                {
-                    return false;
-                }
-
                 rover.Stop();
                 _driveOwners.Remove(id);
+
+                // Record who stopped the rover.
+                _driveLog.Append("stop", id, userId);
+
                 return true;
             }
         }

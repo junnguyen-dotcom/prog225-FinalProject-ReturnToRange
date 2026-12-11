@@ -34,5 +34,50 @@
     "CreatedUtc": "2026-12-11T00:47:38.9463873Z",
     "ExpiresUtc": "2026-12-18T00:47:38.9463874Z",
     "RevokedUtc": null
+  },
+  {
+    "TokenHash": "352854a1f2d78f8fa38f4677fa9ba5277bae8965715c00868cf817a43650a4fd",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read",
+    "CreatedUtc": "2026-12-11T00:58:45.0734798Z",
+    "ExpiresUtc": "2026-12-18T00:58:45.0734799Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "eb1a1adc2f0522953233e836234cac1364d42f4e3e63f4ac780a105edc949bb8",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read",
+    "CreatedUtc": "2026-12-11T01:01:28.7989252Z",
+    "ExpiresUtc": "2026-12-18T01:01:28.7989253Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "c16de247f5a6722fc4bc3d43e6bdab84222cc421238eacad611409f213fa845f",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read rover.drive",
+    "CreatedUtc": "2026-12-11T01:05:45.4411614Z",
+    "ExpiresUtc": "2026-12-18T01:05:45.4411616Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "6649d256f12295f0ae0b096cc3510dcf67f5c7efed798038acfb66d5c95c0459",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read rover.drive",
+    "CreatedUtc": "2026-12-11T01:24:47.632194Z",
+    "ExpiresUtc": "2026-12-18T01:24:47.6321941Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "ae56fc12530f8b66c12461a7edb207bc213c5f955b0ff1e6d27bd8e96b2af0ed",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read rover.drive",
+    "CreatedUtc": "2026-12-11T01:27:30.1590473Z",
+    "ExpiresUtc": "2026-12-18T01:27:30.1590477Z",
+    "RevokedUtc": null
   }
 ]
