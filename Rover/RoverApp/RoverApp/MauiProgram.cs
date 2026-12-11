@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using RoverProject;
+using RoverApp.Services;
 
 namespace RoverApp;
 
@@ -16,6 +17,14 @@ public static class MauiProgram
             });
 
         builder.Services.AddMauiBlazorWebView();
+        // Use UserApi running on this same Windows computer.
+        builder.Services.AddSingleton(new HttpClient
+        {
+            BaseAddress = new Uri("http://localhost:5200/")
+        });
+
+        // Share one API client, including its access token, across the app.
+        builder.Services.AddSingleton<RoverApiClient>();
 
         // ONE Rover for the whole app. Every page that asks for a Rover
         // (@inject Rover Rover) gets this same object, and so the same connection.

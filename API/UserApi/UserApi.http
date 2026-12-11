@@ -33,6 +33,10 @@ Content-Type: application/json
 POST {{host}}/api/rovers/simulator-1/stop
 Authorization: Bearer {{login.response.body.$.access_token}}
 
+### Request a camera ticket
+POST {{host}}/api/rovers/simulator-1/camera-ticket
+Authorization: Bearer {{login.response.body.$.access_token}}
+
 ### 2. Refresh grant: trade the refresh token for a NEW pair (try running it twice!)
 POST {{host}}/oauth/token
 Content-Type: application/x-www-form-urlencoded

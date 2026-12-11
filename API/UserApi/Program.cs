@@ -6,6 +6,8 @@ using UserApi;
 using UserApi.Api;
 using UserApi.OAuth;
 using UserProject;
+using System.Threading.Channels;
+using RoverProject;
 
 var builder = WebApplication.CreateBuilder(args);
 //Add services to the container.
@@ -43,6 +45,8 @@ builder.Services.AddSingleton(new RefreshTokenStore(dataFolder, oauth.RefreshTok
 builder.Services.AddSingleton(new JwtTokenService(signingKey, oauth));
 // Store the runtime drive log in the API's Data folder.
 builder.Services.AddSingleton(new DriveLog(Path.Combine(dataFolder, "drive-log.jsonl")));
+builder.Services.AddSingleton<CameraTicketStore>();
+builder.Services.AddSingleton<CameraStreamHub>();
 builder.Services.AddSingleton<RoverManager>(); 
 //Thursday : add a RoverManager singleton to the DI container, so we can inject it into endpoints that need it
 
@@ -210,6 +214,121 @@ app.MapPost("/api/rovers/{id}/stop",
     })
 .RequireAuthorization("rover.read");
 
+//Camera ticket
+// An authenticated viewer requests a short-lived ticket for one rover.
+app.MapPost("/api/rovers/{id}/camera-ticket",
+    (string id, RoverManager manager, CameraTicketStore tickets) =>
+    {
+        if (!manager.TryGetRover(id, out var rover) || rover is null)
+            return Results.NotFound(new { error = $"Rover '{id}' was not found." });
+
+        if (rover.Camera is null)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        var issued = tickets.Issue(id);
+
+        // Return a relative stream URL; the client adds the API's base address.
+        string streamUrl =
+            $"/api/rovers/{Uri.EscapeDataString(id)}/camera/stream" +
+            $"?ticket={Uri.EscapeDataString(issued.Token)}";
+
+        return Results.Ok(new
+        {
+            ticket = issued.Token,
+            expiresAt = issued.ExpiresAt,
+            streamUrl
+        });
+    })
+.RequireAuthorization("rover.read");
+
+// The image URL uses the ticket instead of an Authorization header.
+app.MapGet("/api/rovers/{id}/camera/stream",
+    async (string id, string ticket, HttpContext context,
+        RoverManager manager, CameraTicketStore tickets, CameraStreamHub cameraHub) =>
+    {
+        CancellationToken ct = context.RequestAborted;
+
+        if (!tickets.IsValid(ticket, id))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        if (!manager.TryGetRover(id, out var rover) || rover is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        Camera? camera = rover.Camera;
+        if (camera is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
+        // Give each viewer a small buffer; slow viewers get the newest frame, not a backlog.
+        Channel<byte[]> frames = Channel.CreateBounded<byte[]>(
+            new BoundedChannelOptions(1)
+            {
+                FullMode = BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+                SingleWriter = true
+            });
+
+        // This viewer receives copies of frames from the one shared camera reader.
+        Action<byte[]> onFrame = jpeg => frames.Writer.TryWrite(jpeg);
+        camera.FrameReceived += onFrame;
+
+        async Task WriteFrameAsync(byte[] jpeg)
+        {
+            await context.Response.WriteAsync(
+                $"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {jpeg.Length}\r\n\r\n", ct);
+            await context.Response.Body.WriteAsync(jpeg.AsMemory(), ct);
+            await context.Response.WriteAsync("\r\n", ct);
+            await context.Response.Body.FlushAsync(ct);
+        }
+
+        try
+        {
+            cameraHub.EnsureStarted(camera);
+
+            // Wait for the first image so we can return a useful error if the camera is unavailable.
+            using var firstFrameTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            firstFrameTimeout.CancelAfter(Camera.StallTimeout);
+
+            byte[] firstFrame;
+            try
+            {
+                firstFrame = await frames.Reader.ReadAsync(firstFrameTimeout.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                await context.Response.WriteAsJsonAsync(
+                    new { error = camera.LastError ?? "No camera frame arrived before the timeout." }, ct);
+                return;
+            }
+
+            context.Response.ContentType = "multipart/x-mixed-replace; boundary=frame";
+            context.Response.Headers["Cache-Control"] = "no-store";
+
+            await WriteFrameAsync(firstFrame);
+
+            // Keep sending new frames until the viewer closes the connection.
+            await foreach (byte[] jpeg in frames.Reader.ReadAllAsync(ct))
+                await WriteFrameAsync(jpeg);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The viewer disconnected; stop sending frames to this viewer.
+        }
+        finally
+        {
+            camera.FrameReceived -= onFrame;
+            frames.Writer.TryComplete();
+        }
+    });
 app.Run();
 
 //"scope" is one space-separated string, e.g "profile users.admin"

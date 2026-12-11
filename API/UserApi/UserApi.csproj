@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
-    <ProjectReference Include="..\..\prog225-f26-rover-labs-junnguyen-dotcom-main\RoverProject\RoverProject.csproj" />
+    <ProjectReference Include="..\..\Rover\RoverProject\RoverProject.csproj" />
     <ProjectReference Include="..\UserProject\UserProject.csproj" />
   </ItemGroup>
 
