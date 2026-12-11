@@ -45,6 +45,8 @@ namespace UserApi
             // Requirement 6: retain the last driver even when the ordinary drive lock is released.
             public string? LastDriverUserId { get; set; }
             public List<RoverPose> Trail { get; } = new();
+            // Extension: count outbound distance separately for each rover.
+            public BreadcrumbDistanceTracker BreadcrumbDistance { get; } = new();
             public bool ReturnAttempted { get; set; }
             public bool IsReturning { get; set; }
             public CancellationTokenSource? ReturnCancellation { get; set; }
@@ -64,6 +66,8 @@ namespace UserApi
         private readonly DriveLog _driveLog;
         private readonly PoseTrailLog _poseTrail;
         private readonly ReturnHistoryLog _returnHistory;
+        private readonly BreadcrumbStore _breadcrumbs;
+        private readonly CameraStreamHub _cameraHub;
         private readonly ILogger<RoverManager> _logger;
         private readonly CancellationTokenSource _watchdogCancellation = new();
         private readonly Task _watchdogTask;
@@ -81,11 +85,15 @@ namespace UserApi
             DriveLog driveLog,
             PoseTrailLog poseTrail,
             ReturnHistoryLog returnHistory,
+            BreadcrumbStore breadcrumbs,
+            CameraStreamHub cameraHub,
             ILogger<RoverManager> logger)
         {
             _driveLog = driveLog;
             _poseTrail = poseTrail;
             _returnHistory = returnHistory;
+            _breadcrumbs = breadcrumbs;
+            _cameraHub = cameraHub;
             _logger = logger;
             foreach (IConfigurationSection section in
                      configuration.GetSection("Rovers").GetChildren())
@@ -128,9 +136,10 @@ namespace UserApi
                 if (rover.EstimatedPose is { } homePose)
                 {
                     watchdog.Trail.Add(homePose);
+                    watchdog.BreadcrumbDistance.Reset(homePose);
                     _poseTrail.Append(id, homePose, isHome: true);
                 }
-                rover.EstimatedPoseUpdated += pose => RecordPose(id, watchdog, pose);
+                rover.EstimatedPoseUpdated += pose => RecordPose(id, rover, watchdog, pose);
 
                 // Requirement 5: react to each new front-sensor reading during an automatic return.
                 rover.Distance.Changed += sensor => StopReturnForObstacle(id, rover, watchdog, sensor);
@@ -190,13 +199,21 @@ namespace UserApi
             return TimeSpan.FromSeconds(seconds.Value);
         }
 
-        private void RecordPose(string roverId, RoverWatchdogState watchdog, RoverPose pose)
+        private void RecordPose(string roverId, Rover rover, RoverWatchdogState watchdog, RoverPose pose)
         {
             lock (_driveLock)
             {
                 // Keep the active route to driver-created points; return motion is logged but not added to it.
                 if (!watchdog.IsReturning)
+                {
                     watchdog.Trail.Add(pose);
+                    // Extension: capture at each estimated outbound metre without writing files on this thread.
+                    long crossings = watchdog.BreadcrumbDistance.Observe(pose);
+                    if (crossings > 0)
+                        _breadcrumbs.Capture(roverId, rover.Camera, pose, watchdog.BreadcrumbDistance.DistanceCm, crossings);
+                }
+                else
+                    watchdog.BreadcrumbDistance.ObserveReturn(pose);
                 _poseTrail.Append(roverId, pose);
             }
         }
@@ -299,6 +316,18 @@ namespace UserApi
                     LastCommandUtc = commandTime
                 };
 
+                // Extension: share the existing camera reader; a camera problem must not undo the drive command.
+                if (rover.EstimatedPose is not null && rover.Camera is { } camera)
+                {
+                    try
+                    {
+                        _cameraHub.EnsureStarted(camera);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _logger.LogWarning(ex, "Could not start breadcrumb camera for rover {RoverId}.", id);
+                    }
+                }
                 return true;
             }
         
@@ -529,7 +558,10 @@ namespace UserApi
                     watchdog.IsReturning = false;
                     watchdog.Trail.Clear();
                     if (rover.EstimatedPose is { } homePose)
+                    {
                         watchdog.Trail.Add(homePose);
+                        watchdog.BreadcrumbDistance.Reset(homePose);
+                    }
                 }
                 _logger.LogInformation("Watchdog return completed for rover {RoverId}.", roverId);
             }

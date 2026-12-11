@@ -54,6 +54,9 @@ builder.Services.AddSingleton(services => new ReturnNotificationFeed(
     services.GetRequiredService<ReturnHistoryLog>(), Path.Combine(dataFolder, "notification-reads.jsonl")));
 builder.Services.AddSingleton<CameraTicketStore>();
 builder.Services.AddSingleton<CameraStreamHub>();
+// Extension: save breadcrumb images under Data without blocking rover commands.
+builder.Services.AddSingleton(services => new BreadcrumbStore(
+    Path.Combine(dataFolder, "breadcrumbs"), services.GetRequiredService<ILogger<BreadcrumbStore>>()));
 builder.Services.AddSingleton<RoverManager>(); 
 //Thursday : add a RoverManager singleton to the DI container, so we can inject it into endpoints that need it
 
@@ -164,6 +167,35 @@ app.MapPost("/api/notifications/{returnId:guid}/{eventName}/read",
 //The caller's token must satisfy the "rover.read" policy
 app.MapGet("/api/rovers", (RoverManager manager) => manager.RoverIds)
     .RequireAuthorization("rover.read");
+
+// Extension: list saved pictures and report any missed captures for this rover.
+app.MapGet("/api/rovers/{id}/breadcrumbs", (string id, RoverManager manager, BreadcrumbStore store) =>
+{
+    if (!manager.TryGetRover(id, out var rover) || rover is null)
+        return Results.NotFound();
+    return Results.Ok(new
+    {
+        breadcrumbs = store.List(id),
+        status = store.GetStatus(id),
+        poseAvailable = rover.EstimatedPose is not null,
+        cameraRunning = rover.Camera?.IsRunning ?? false,
+        cameraError = rover.Camera?.LastError
+    });
+}).RequireAuthorization("rover.read")
+  .WithSummary("List a rover's camera breadcrumbs")
+  .WithDescription("Requires rover.read. Photos are captured at estimated outbound metre intervals.");
+
+// Extension: require rover.read and check rover ownership before returning an image.
+app.MapGet("/api/rovers/{id}/breadcrumbs/{breadcrumbId:guid}/image",
+    (string id, Guid breadcrumbId, RoverManager manager, BreadcrumbStore store) =>
+    {
+        if (!manager.TryGetRover(id, out _))
+            return Results.NotFound();
+        string? path = store.GetImagePath(id, breadcrumbId);
+        return path is null ? Results.NotFound() : Results.File(path, "image/jpeg");
+    }).RequireAuthorization("rover.read")
+      .WithSummary("Get a breadcrumb image")
+      .WithDescription("Requires rover.read. Use an ID from the rover's breadcrumb list.");
 
 //Regirster GET /api/rovers/{id}/status,
 //The {id} part of the URL becomes the "id" parameter.

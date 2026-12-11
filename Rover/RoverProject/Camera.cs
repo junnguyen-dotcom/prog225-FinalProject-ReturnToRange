@@ -24,6 +24,7 @@ namespace RoverProject
 
         private readonly object _lock = new();
         private byte[]? _latest;
+        private DateTimeOffset? _latestAt;
         private CancellationTokenSource? _cts;
         private Task? _readTask;
         public Camera(string url)
@@ -44,6 +45,15 @@ namespace RoverProject
         {
             lock (_lock)
                 return (byte[]?)_latest?.Clone();
+        }
+
+        // Extension: include the frame time so breadcrumb capture can reject stale pictures.
+        public (byte[] Bytes, DateTimeOffset CapturedAt)? GetLatestTimedFrame()
+        {
+            lock (_lock)
+                return _latest is not null && _latestAt is { } time
+                    ? ((byte[])_latest.Clone(), time)
+                    : null;
         }
 
         public void Start()
@@ -108,7 +118,10 @@ namespace RoverProject
                     foreach (byte[] jpeg in splitter.Push(buffer.AsSpan(0, read)))
                     {
                         lock (_lock)
+                        {
                             _latest = jpeg;
+                            _latestAt = DateTimeOffset.UtcNow;
+                        }
                         FramesReceived++;
                         FrameReceived?.Invoke(jpeg);
                     }
