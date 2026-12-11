@@ -202,7 +202,7 @@ app.MapPost("/api/rovers/{id}/drive",
     })
 .RequireAuthorization("rover.drive");
 
-// Stop the rover and release the current driver's control.
+// Requirement 5: any authenticated user can stop and cancel an automatic return.
 app.MapPost("/api/rovers/{id}/stop",
     (string id, ClaimsPrincipal user, RoverManager manager) =>
     {
@@ -215,7 +215,7 @@ app.MapPost("/api/rovers/{id}/stop",
 
         return Results.Ok(new { id, stopped = true });
     })
-.RequireAuthorization("rover.read");
+.RequireAuthorization();
 
 //Camera ticket
 // An authenticated viewer requests a short-lived ticket for one rover.

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using RoverProject;
+using RoverProject.Sensors;
 using UserApi.Api;
 
 namespace UserApi
@@ -34,9 +35,12 @@ namespace UserApi
             public DateTime LastCommandUtc { get; set; }
         }
 
+        //3. Watchdog starts return when the driver has been quiet longer than the settings.
         private sealed class RoverWatchdogState
         {
             public TimeSpan? ReturnAfter { get; init; }
+            // Requirement 4: opt in to the simulator-first shortcut rather than enabling it on every rover.
+            public bool ShortcutEnabled { get; init; }
             public DateTime? LastDriverCommandUtc { get; set; }
             public List<RoverPose> Trail { get; } = new();
             public bool ReturnAttempted { get; set; }
@@ -55,6 +59,9 @@ namespace UserApi
         private const int ReturnPower = 20;
         private const double WaypointToleranceCm = 2;
         private const double HeadingToleranceDegrees = 12;
+        // Requirement 4: keep a conservative buffer and reject old sensor readings.
+        private const double ReturnClearanceCm = 15;
+        private static readonly TimeSpan SensorMaxAge = TimeSpan.FromSeconds(1);
 
         public RoverManager(
             IConfiguration configuration,
@@ -93,7 +100,11 @@ namespace UserApi
                 }
 
                 Rover rover = new(calibration);
-                RoverWatchdogState watchdog = new() { ReturnAfter = returnAfter };
+                RoverWatchdogState watchdog = new()
+                {
+                    ReturnAfter = returnAfter,
+                    ShortcutEnabled = section.GetValue<bool>("Watchdog:ShortcutEnabled")
+                };
                 _rovers.Add(id, rover);
                 _hosts.Add(id, host);
                 _watchdogs.Add(id, watchdog);
@@ -105,6 +116,11 @@ namespace UserApi
                     _poseTrail.Append(id, homePose, isHome: true);
                 }
                 rover.EstimatedPoseUpdated += pose => RecordPose(id, watchdog, pose);
+
+                // Requirement 5: react to each new front-sensor reading during an automatic return.
+                rover.Distance.Changed += sensor => StopReturnForObstacle(id, rover, watchdog, sensor);
+                rover.IrLeft.Changed += sensor => StopReturnForObstacle(id, rover, watchdog, sensor);
+                rover.IrRight.Changed += sensor => StopReturnForObstacle(id, rover, watchdog, sensor);
             }
 
             if (_rovers.Count == 0)
@@ -167,6 +183,35 @@ namespace UserApi
                 if (!watchdog.IsReturning)
                     watchdog.Trail.Add(pose);
                 _poseTrail.Append(roverId, pose);
+            }
+        }
+
+        private void StopReturnForObstacle(string roverId, Rover rover, RoverWatchdogState watchdog, Sensor sensor)
+        {
+            bool obstacle = sensor switch
+            {
+                UltrasonicSensor ultrasonic => ultrasonic.IsCloserThan(ReturnClearanceCm),
+                IrObstacleSensor infrared => infrared.ObstacleDetected,
+                _ => false
+            };
+            if (!obstacle)
+                return;
+
+            lock (_driveLock)
+            {
+                if (!watchdog.IsReturning)
+                    return;
+
+                // Requirement 5: cancel the return before stopping so it cannot issue another drive command.
+                watchdog.ReturnCancellation?.Cancel();
+                watchdog.ReturnAttempted = true;
+                rover.Stop();
+                if (rover.EstimatedPose is { } currentPose)
+                    RebaseTrailAtCurrentPose(watchdog, currentPose);
+                watchdog.IsReturning = false;
+                _logger.LogWarning(
+                    "Requirement 5: rover {RoverId} stopped its return after an obstacle was detected by {Sensor}.",
+                    roverId, sensor.Name);
             }
         }
 
@@ -239,6 +284,7 @@ namespace UserApi
             {
                 RoverWatchdogState watchdog = _watchdogs[id];
                 bool wasReturning = watchdog.IsReturning;
+                bool returnWasAttempted = watchdog.ReturnAttempted;
                 CancelReturn(watchdog);
                 rover.Stop();
                 watchdog.IsReturning = false;
@@ -247,6 +293,9 @@ namespace UserApi
                     if (rover.EstimatedPose is { } currentPose)
                         RebaseTrailAtCurrentPose(watchdog, currentPose);
                 }
+                // Requirement 5: a stop cancels this return until a new drive command re-arms it.
+                if (wasReturning || returnWasAttempted)
+                    watchdog.ReturnAttempted = true;
                 watchdog.LastDriverCommandUtc = DateTime.UtcNow;
                 _driveOwners.Remove(id);
 
@@ -366,29 +415,44 @@ namespace UserApi
             CancellationToken cancellationToken = returnCancellation.Token;
             try
             {
-                foreach (RoverPose waypoint in waypoints)
+                // Requirement 4: attempt a direct route only when it is shorter than the saved trail.
+                var returnWaypoints = waypoints.ToList();
+                RoverPose? initialPose = rover.EstimatedPose;
+                if (watchdog.ShortcutEnabled && initialPose is not null && waypoints.Count > 1 &&
+                    IsShortcutShorter(initialPose, waypoints))
                 {
-                    bool reached = false;
-                    while (!reached)
+                    List<RoverPose> shortcutTrail = new() { initialPose };
+                    bool shortcutReached = await NavigateToAsync(
+                        rover, waypoints[^1], true, shortcutTrail, cancellationToken);
+                    if (shortcutReached)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
+                        returnWaypoints.Clear();
+                        _logger.LogInformation("Requirement 4: rover {RoverId} reached home using a shortcut.", roverId);
+                    }
+                    else
+                    {
+                        // Requirement 4: retrace any shortcut movement before resuming the saved route.
+                        shortcutTrail.Reverse();
+                        returnWaypoints.InsertRange(0, shortcutTrail);
+                        _logger.LogInformation("Requirement 4: shortcut unavailable for rover {RoverId}; retracing.", roverId);
+                    }
+                }
+
+                foreach (RoverPose waypoint in returnWaypoints)
+                {
+                    if (!await NavigateToAsync(rover, waypoint, false, null, cancellationToken))
+                    {
                         lock (_driveLock)
                         {
                             if (cancellationToken.IsCancellationRequested)
                                 return;
-
-                            RoverPose currentPose = rover.EstimatedPose ??
-                                throw new InvalidOperationException(
-                                    $"Rover '{roverId}' lost its calibration during watchdog return.");
-                            (int left, int right, reached) = ReturnCommand(currentPose, waypoint);
-                            if (reached)
-                                rover.Stop();
-                            else
-                                rover.Drive(left, right);
+                            rover.Stop();
+                            if (rover.EstimatedPose is { } currentPose)
+                                RebaseTrailAtCurrentPose(watchdog, currentPose);
                         }
-
-                        if (!reached)
-                            await Task.Delay(WatchdogCheckInterval, cancellationToken);
+                        _logger.LogWarning(
+                            "Requirement 4: rover {RoverId} stopped because its return path could not be verified.", roverId);
+                        return;
                     }
                 }
 
@@ -441,6 +505,126 @@ namespace UserApi
                         watchdog.ReturnCancellation = null;
                 }
                 returnCancellation.Dispose();
+            }
+        }
+
+        // Requirement 4: compare the direct distance home with the sum of the recorded segments.
+        private static bool IsShortcutShorter(RoverPose current, IReadOnlyList<RoverPose> waypoints)
+        {
+            double trailLength = 0;
+            RoverPose previous = current;
+            foreach (RoverPose waypoint in waypoints)
+            {
+                trailLength += DistanceBetween(previous, waypoint);
+                previous = waypoint;
+            }
+            return DistanceBetween(current, waypoints[^1]) + WaypointToleranceCm < trailLength;
+        }
+
+        private static double DistanceBetween(RoverPose a, RoverPose b) =>
+            Math.Sqrt(Math.Pow(a.XCm - b.XCm, 2) + Math.Pow(a.YCm - b.YCm, 2));
+
+        // Requirement 4: the ultrasonic ray and front IR sensors approximate clearance, not a full map.
+        private static bool HasClearReadings(Rover rover, DateTime after, double requiredDistanceCm) =>
+            AreReadingsClear(rover.IsConnected, DateTime.Now, after,
+                rover.Distance.LastUpdated, rover.Distance.DistanceCm,
+                rover.IrLeft.LastUpdated, rover.IrLeft.ObstacleDetected,
+                rover.IrRight.LastUpdated, rover.IrRight.ObstacleDetected, requiredDistanceCm);
+
+        private static bool AreReadingsClear(
+            bool connected, DateTime now, DateTime after,
+            DateTime? distanceUpdated, double? distance,
+            DateTime? leftUpdated, bool leftBlocked,
+            DateTime? rightUpdated, bool rightBlocked,
+            double requiredDistanceCm)
+        {
+            // Requirement 4: missing, outdated, or blocked readings cannot establish a clear path.
+            bool Fresh(DateTime? updated) =>
+                updated is { } time && time > after && time <= now && now - time <= SensorMaxAge;
+
+            return connected &&
+                Fresh(distanceUpdated) && Fresh(leftUpdated) && Fresh(rightUpdated) &&
+                !leftBlocked && !rightBlocked &&
+                distance is { } measuredDistance && measuredDistance >= requiredDistanceCm;
+        }
+
+        private async Task<bool> NavigateToAsync(
+            Rover rover,
+            RoverPose waypoint,
+            bool shortcut,
+            List<RoverPose>? shortcutTrail,
+            CancellationToken cancellationToken)
+        {
+            // Requirement 4: readings for forward travel must arrive after the latest turn stopped.
+            DateTime readingsAfter = DateTime.MinValue;
+            DateTime? waitingSince = null;
+            bool turning = false;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                lock (_driveLock)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    RoverPose current = rover.EstimatedPose ??
+                        throw new InvalidOperationException("Cannot return without an estimated pose.");
+                    (int left, int right, bool reached) = ReturnCommand(current, waypoint);
+                    if (reached)
+                    {
+                        rover.Stop();
+                        return true;
+                    }
+
+                    bool needsTurn = left != right;
+                    if (needsTurn)
+                    {
+                        // Requirement 5: all returns stop rather than turn with blocked or stale sensors.
+                        if (!HasClearReadings(rover, DateTime.MinValue, ReturnClearanceCm))
+                        {
+                            rover.Stop();
+                            if (shortcutTrail is not null && rover.EstimatedPose is { } stopped)
+                                shortcutTrail.Add(stopped);
+                            return false;
+                        }
+                        turning = true;
+                        waitingSince = null;
+                        rover.Drive(left, right);
+                    }
+                    else
+                    {
+                        if (turning)
+                        {
+                            rover.Stop();
+                            readingsAfter = DateTime.Now;
+                            waitingSince = readingsAfter;
+                            turning = false;
+                        }
+
+                        double clearance = shortcut
+                            ? DistanceBetween(current, waypoint) + ReturnClearanceCm
+                            : ReturnClearanceCm;
+                        // Requirement 5: require current sensor readings for every return, even without shortcuts.
+                        if (!HasClearReadings(rover, readingsAfter, clearance))
+                        {
+                            rover.Stop();
+                            if (waitingSince is null)
+                                waitingSince = DateTime.Now;
+                            if (DateTime.Now - waitingSince >= SensorMaxAge)
+                            {
+                                if (shortcutTrail is not null && rover.EstimatedPose is { } stopped)
+                                    shortcutTrail.Add(stopped);
+                                return false;
+                            }
+                        }
+                        else
+                        {
+                            waitingSince = null;
+                            rover.Drive(left, right);
+                            if (shortcutTrail is not null && rover.EstimatedPose is { } point)
+                                shortcutTrail.Add(point);
+                        }
+                    }
+                }
+                await Task.Delay(WatchdogCheckInterval, cancellationToken);
             }
         }
 
