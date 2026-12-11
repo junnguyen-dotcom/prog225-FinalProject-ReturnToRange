@@ -47,6 +47,8 @@ builder.Services.AddSingleton(new JwtTokenService(signingKey, oauth));
 builder.Services.AddSingleton(new DriveLog(Path.Combine(dataFolder, "drive-log.jsonl")));
 // Store the estimated rover trail beside the other runtime data.
 builder.Services.AddSingleton(new PoseTrailLog(Path.Combine(dataFolder, "pose-trail.jsonl")));
+// Requirement 7: save each automatic return and its outcome in the Data folder.
+builder.Services.AddSingleton(new ReturnHistoryLog(Path.Combine(dataFolder, "return-history.jsonl")));
 builder.Services.AddSingleton<CameraTicketStore>();
 builder.Services.AddSingleton<CameraStreamHub>();
 builder.Services.AddSingleton<RoverManager>(); 

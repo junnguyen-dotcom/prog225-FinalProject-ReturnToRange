@@ -49,10 +49,21 @@ namespace UserApi
             public bool IsReturning { get; set; }
             public CancellationTokenSource? ReturnCancellation { get; set; }
             public Task? ReturnTask { get; set; }
+            public ReturnAttempt? CurrentReturn { get; set; }
+        }
+
+        // Requirement 7: keep each return's identity and outcome separate from later driver commands.
+        private sealed class ReturnAttempt
+        {
+            public Guid Id { get; } = Guid.NewGuid();
+            public string? Driver { get; init; }
+            public string? Outcome { get; set; }
+            public string? Detail { get; set; }
         }
 
         private readonly DriveLog _driveLog;
         private readonly PoseTrailLog _poseTrail;
+        private readonly ReturnHistoryLog _returnHistory;
         private readonly ILogger<RoverManager> _logger;
         private readonly CancellationTokenSource _watchdogCancellation = new();
         private readonly Task _watchdogTask;
@@ -69,10 +80,12 @@ namespace UserApi
             IConfiguration configuration,
             DriveLog driveLog,
             PoseTrailLog poseTrail,
+            ReturnHistoryLog returnHistory,
             ILogger<RoverManager> logger)
         {
             _driveLog = driveLog;
             _poseTrail = poseTrail;
+            _returnHistory = returnHistory;
             _logger = logger;
             foreach (IConfigurationSection section in
                      configuration.GetSection("Rovers").GetChildren())
@@ -205,6 +218,12 @@ namespace UserApi
                     return;
 
                 // Requirement 5: cancel the return before stopping so it cannot issue another drive command.
+                // Requirement 7: preserve the sensor reason before cancellation reaches the return task.
+                if (watchdog.CurrentReturn is { } attempt && attempt.Outcome is null)
+                {
+                    attempt.Outcome = "obstacle";
+                    attempt.Detail = sensor.Name;
+                }
                 watchdog.ReturnCancellation?.Cancel();
                 watchdog.ReturnAttempted = true;
                 rover.Stop();
@@ -251,7 +270,7 @@ namespace UserApi
                 }
 
                 bool wasReturning = watchdog.IsReturning;
-                CancelReturn(watchdog);
+                CancelReturn(watchdog, "taken_over", userId);
 
                 // Log the command, send it to the rover, then record who owns control.
                 _driveLog.Append("drive", id, userId, left, right);
@@ -297,7 +316,7 @@ namespace UserApi
                 RoverWatchdogState watchdog = _watchdogs[id];
                 bool wasReturning = watchdog.IsReturning;
                 bool returnWasAttempted = watchdog.ReturnAttempted;
-                CancelReturn(watchdog);
+                CancelReturn(watchdog, "stopped", userId);
                 rover.Stop();
                 watchdog.IsReturning = false;
                 if (wasReturning)
@@ -326,8 +345,14 @@ namespace UserApi
             }
         }
 
-        private static void CancelReturn(RoverWatchdogState watchdog)
+        private static void CancelReturn(RoverWatchdogState watchdog, string outcome, string userId)
         {
+            // Requirement 7: record who interrupted an active return, without overwriting an earlier outcome.
+            if (watchdog.IsReturning && watchdog.CurrentReturn is { } attempt && attempt.Outcome is null)
+            {
+                attempt.Outcome = outcome;
+                attempt.Detail = userId;
+            }
             watchdog.ReturnCancellation?.Cancel();
             watchdog.ReturnAttempted = false;
         }
@@ -399,15 +424,37 @@ namespace UserApi
                             CancellationTokenSource returnCancellation =
                                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
+                            // Requirement 7: do not start an unrecorded return if the history file cannot be written.
+                            ReturnAttempt attempt = new() { Driver = watchdog.LastDriverUserId };
+                            try
+                            {
+                                _returnHistory.Start(attempt.Id, entry.Key, attempt.Driver);
+                            }
+                            catch (IOException ex)
+                            {
+                                returnCancellation.Dispose();
+                                watchdog.ReturnAttempted = true;
+                                _logger.LogError(ex, "Requirement 7: could not record return start for rover {RoverId}; return not started.", entry.Key);
+                                continue;
+                            }
+                            catch (UnauthorizedAccessException ex)
+                            {
+                                returnCancellation.Dispose();
+                                watchdog.ReturnAttempted = true;
+                                _logger.LogError(ex, "Requirement 7: could not record return start for rover {RoverId}; return not started.", entry.Key);
+                                continue;
+                            }
+
                             watchdog.ReturnAttempted = true;
                             watchdog.IsReturning = true;
+                            watchdog.CurrentReturn = attempt;
                             watchdog.ReturnCancellation = returnCancellation;
                             _logger.LogInformation(
                                 "Driver quiet for {QuietTime}; watchdog is returning rover {RoverId} along its saved trail.",
                                 returnAfter,
                                 entry.Key);
                             watchdog.ReturnTask = Task.Run(() =>
-                                ReturnAlongTrailAsync(entry.Key, rover, watchdog, waypoints, returnCancellation));
+                                ReturnAlongTrailAsync(entry.Key, rover, watchdog, waypoints, returnCancellation, attempt));
                         }
                     }
                 }
@@ -422,7 +469,8 @@ namespace UserApi
             Rover rover,
             RoverWatchdogState watchdog,
             IReadOnlyList<RoverPose> waypoints,
-            CancellationTokenSource returnCancellation)
+            CancellationTokenSource returnCancellation,
+            ReturnAttempt attempt)
         {
             CancellationToken cancellationToken = returnCancellation.Token;
             try
@@ -459,6 +507,8 @@ namespace UserApi
                             if (cancellationToken.IsCancellationRequested)
                                 return;
                             rover.Stop();
+                            // Requirement 7: a route that cannot be checked is not a successful return.
+                            attempt.Outcome = "path_unavailable";
                             if (rover.EstimatedPose is { } currentPose)
                                 RebaseTrailAtCurrentPose(watchdog, currentPose);
                         }
@@ -474,6 +524,8 @@ namespace UserApi
                         return;
 
                     rover.Stop();
+                    // Requirement 7: mark success only after the return has reached home and stopped.
+                    attempt.Outcome = "completed";
                     watchdog.IsReturning = false;
                     watchdog.Trail.Clear();
                     if (rover.EstimatedPose is { } homePose)
@@ -490,6 +542,8 @@ namespace UserApi
                 lock (_driveLock)
                 {
                     rover.Motors.Stop();
+                    attempt.Outcome ??= "failed";
+                    attempt.Detail ??= "Trail storage failed.";
                     watchdog.IsReturning = false;
                     if (rover.EstimatedPose is { } currentPose)
                         RebaseTrailAtCurrentPose(watchdog, currentPose);
@@ -502,21 +556,60 @@ namespace UserApi
                 lock (_driveLock)
                 {
                     rover.Motors.Stop();
+                    attempt.Outcome ??= "failed";
+                    attempt.Detail ??= "Trail storage access was denied.";
                     watchdog.IsReturning = false;
                     if (rover.EstimatedPose is { } currentPose)
                         RebaseTrailAtCurrentPose(watchdog, currentPose);
                 }
                 _logger.LogError(ex, "Watchdog return for rover {RoverId} stopped because its trail could not be saved.", roverId);
             }
+            catch (Exception ex)
+            {
+                lock (_driveLock)
+                {
+                    // Requirement 7: unexpected return errors are failures, not successful arrivals.
+                    rover.Motors.Stop();
+                    attempt.Outcome ??= "failed";
+                    attempt.Detail ??= "Unexpected error; see API logs.";
+                    watchdog.IsReturning = false;
+                }
+                _logger.LogError(ex, "Requirement 7: unexpected return failure for rover {RoverId}.", roverId);
+                throw;
+            }
             finally
             {
+                string outcome;
+                string? detail;
                 lock (_driveLock)
                 {
                     watchdog.IsReturning = false;
                     if (ReferenceEquals(watchdog.ReturnCancellation, returnCancellation))
                         watchdog.ReturnCancellation = null;
+                    if (ReferenceEquals(watchdog.CurrentReturn, attempt))
+                        watchdog.CurrentReturn = null;
+                    // Requirement 7: an API shutdown or unexpected failure must not look like success.
+                    outcome = attempt.Outcome ?? (cancellationToken.IsCancellationRequested ? "interrupted" : "failed");
+                    detail = attempt.Detail;
                 }
-                returnCancellation.Dispose();
+                try
+                {
+                    _returnHistory.Finish(attempt.Id, roverId, attempt.Driver, outcome, detail);
+                }
+                catch (IOException ex)
+                {
+                    _logger.LogError(ex, "Requirement 7: could not record return outcome for rover {RoverId}.", roverId);
+                    throw;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    _logger.LogError(ex, "Requirement 7: access denied recording return outcome for rover {RoverId}.", roverId);
+                    throw;
+                }
+                finally
+                {
+                    returnCancellation.Dispose();
+                }
             }
         }
 
