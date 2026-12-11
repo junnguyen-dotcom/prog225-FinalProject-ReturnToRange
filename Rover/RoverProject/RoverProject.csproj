@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Requirement 8: allow the test project to exercise the internal pose estimator. -->
+    <InternalsVisibleTo Include="RoverProject.Tests" />
+  </ItemGroup>
+
 </Project>
