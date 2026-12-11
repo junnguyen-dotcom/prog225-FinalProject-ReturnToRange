@@ -101,6 +101,7 @@ if(app.Environment.IsDevelopment())
 }
 
 await app.Services.GetRequiredService<ClientStore>().SeedAsync();
+await app.Services.GetRequiredService<RoverManager>().ConnectAllAsync();
 
 //First run only: create an admin so there is someone to log in as.
 //CHANGE THIS PASSWORD after your first login!
@@ -119,9 +120,96 @@ app.UseAuthorization();
 
 app.MapGet("/", () => "UserApi is running. POST /oauth/token to get a token.");
 app.MapOAuthEndpoints();
-app.MapUserEndpoints();
+//Register the API routes for user-related operations.
+app.MapUserEndpoints(); 
+
+//Register GET /api/rovers.
+//ASP.Net Core supplies the shared RoverManager from depenedency injection.
+//The caller's token must satisfy the "rover.read" policy
 app.MapGet("/api/rovers", (RoverManager manager) => manager.RoverIds)
     .RequireAuthorization("rover.read");
+
+//Regirster GET /api/rovers/{id}/status,
+//The {id} part of the URL becomes the "id" parameter.
+app.MapGet("/api/rovers/{id}/status", (string id, RoverManager manager) =>
+{
+    //Look up the configured rover with this ID.
+    //If it doesn't exist, respond with HTTP 404 Not Found.
+    if (!manager.TryGetRover(id, out var rover) || rover is null)
+        return Results.NotFound(new { error = $"Rover '{id}' was not found." });
+
+    //If found, respond with HTTP 200 OK and basic connection/status details
+    return Results.Ok(new
+    {
+        id,                        //The ID from the URL, e.g "simulator-1"
+        rover.IsConnected,         //Whether the API is connected to this rover
+        rover.Host,                //The configured host, e.g "localhost"
+        rover.FramesReceived,      // Number of telemetry frames received
+        rover.BadFrames            //Number of invalid/dropped frames.
+    });
+    //Both the success and not-found responses require the "rover.read" scope.
+}).RequireAuthorization("rover.read");
+
+// Register GET /api/rovers/{id}/telemetry.
+app.MapGet("/api/rovers/{id}/telemetry", (string id, RoverManager manager) =>
+{
+    // Find the rover; return 404 if the requested ID isn't configured.
+    if (!manager.TryGetRover(id, out var rover) || rover is null)
+        return Results.NotFound(new { error = $"Rover '{id}' was not found." });
+
+    // Return the rover's current sensor readings.
+    return Results.Ok(new
+    {
+        id,
+        rover.Distance,
+        rover.IrLeft,
+        rover.IrRight,
+        rover.Battery
+    });
+})
+// Require the same rover-reading permission as the other GET endpoints.
+.RequireAuthorization("rover.read");
+
+// Accept a drive command from the current controller.
+app.MapPost("/api/rovers/{id}/drive",
+    (string id, DriveCommand command, ClaimsPrincipal user, RoverManager manager) =>
+    {
+        if (!manager.TryGetRover(id, out var rover) || rover is null)
+            return Results.NotFound(new { error = $"Rover '{id}' was not found." });
+
+        // Keep commands within Rover's documented -100 to 100 range.
+        if (command.Left is < -100 or > 100 || command.Right is < -100 or > 100)
+            return Results.BadRequest(new { error = "Motor values must be between -100 and 100." });
+
+        string? userId = user.FindFirstValue("sub");
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+
+        // A false result means a different user still has control; return HTTP 409.
+        if (!manager.TryDrive(id, userId, command.Left, command.Right))
+            return Results.Conflict(new { error = "Another driver currently controls this rover." });
+
+        return Results.Ok(new { id, command.Left, command.Right });
+    })
+.RequireAuthorization("rover.drive");
+
+// Stop the rover and release the current driver's control.
+app.MapPost("/api/rovers/{id}/stop",
+    (string id, ClaimsPrincipal user, RoverManager manager) =>
+    {
+        if (!manager.TryGetRover(id, out var rover) || rover is null)
+            return Results.NotFound(new { error = $"Rover '{id}' was not found." });
+
+        string? userId = user.FindFirstValue("sub");
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+
+        if (!manager.TryStop(id, userId))
+            return Results.Conflict(new { error = "Another driver currently controls this rover." });
+
+        return Results.Ok(new { id, stopped = true });
+    })
+.RequireAuthorization("rover.drive");
 
 app.Run();
 

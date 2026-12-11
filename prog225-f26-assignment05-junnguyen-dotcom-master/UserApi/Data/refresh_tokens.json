@@ -7,5 +7,32 @@
     "CreatedUtc": "2026-12-10T23:20:52.3282189Z",
     "ExpiresUtc": "2026-12-17T23:20:52.328219Z",
     "RevokedUtc": null
+  },
+  {
+    "TokenHash": "2d194f685e8ac837d64f259493be29b181af7d2e156f06d4471a2d6984fb128c",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read",
+    "CreatedUtc": "2026-12-11T00:22:08.7506121Z",
+    "ExpiresUtc": "2026-12-18T00:22:08.7506127Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "1f63f5af25356e2d1dc5abe8a2f3dfb4273976fbf1593fa3827e755ac5cd32d1",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read",
+    "CreatedUtc": "2026-12-11T00:24:26.2718166Z",
+    "ExpiresUtc": "2026-12-18T00:24:26.2718167Z",
+    "RevokedUtc": null
+  },
+  {
+    "TokenHash": "19deb03ebab9e7ab5888c16cb95e5a49e6353246d95d7e3df8b6f0d15a28230a",
+    "Username": "admin",
+    "ClientId": "classes-gui",
+    "Scope": "profile rover.read",
+    "CreatedUtc": "2026-12-11T00:47:38.9463873Z",
+    "ExpiresUtc": "2026-12-18T00:47:38.9463874Z",
+    "RevokedUtc": null
   }
 ]

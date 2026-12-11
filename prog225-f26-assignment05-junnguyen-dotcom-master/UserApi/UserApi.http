@@ -1,4 +1,4 @@
-﻿@host = http://localhost:5000
+﻿@host = http://localhost:5200
 
 ### 1.Password grant: log in as the seeded admin (from the MAUI app's point of view)
 # @name login
@@ -7,6 +7,17 @@ Content-Type: application/x-www-form-urlencoded
 
 grant_type=password&client_id=classes-gui&username=admin&password=ChangeMe123!&scope=profile%20rover.read
 
+### List configured rovers
+GET {{host}}/api/rovers
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### Rover status
+GET {{host}}/api/rovers/simulator-1/status
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### Telemetry status
+GET {{host}}/api/rovers/simulator-1/telemetry
+Authorization: Bearer {{login.response.body.$.access_token}}
 
 ### 2. Refresh grant: trade the refresh token for a NEW pair (try running it twice!)
 POST {{host}}/oauth/token
