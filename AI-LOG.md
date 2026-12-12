@@ -194,3 +194,16 @@ not as proof that the physical rover is safe or correctly calibrated.
 - **Changed:** Copilot prepared this log from the available conversation and repository history, without including tokens, passwords, or private test data.
 - **Files:** `AI-LOG.md`.
 - **Helped most with:** Organizing the project conversation into a reviewable AI-use record.
+
+## Reflection
+1. Where did AI help the most? Name the three entries that saved you the most time, and why.  
+   I think having permission to use AI in this project is a huge advantage, because it could think faster and find the piece of error or piece that needs to change faster than my brain. With something completely new like this project, I'll be honest that I felt lost in the last couple of weeks during the API and Rover lab, so when I got this project, I didn't even know what to do, and with a very limited amount of time I didn't even know if I could finish it or not. With AI help, it's very impressive that it can plan the program very fast and tell me what to do, what to implement to modify my own program and fix my errors. I'm not sure which entries saved me the most time because the project itself is already a huge one.
+    
+2. Where did it get something wrong, and how did you find out?  
+ There were a few moments after I did exactly what Copilot told me; my program crashed because it missed some information; it was a package that had not been installed, a wrong file path, etc., and sometimes Copilot misunderstood and gave me a wrong instruction. Sometimes, it enhanced my code without my permission and made it really difficult to read and understand, so I had to specifically tell it that, "Do not improve my code, follow this structure" kinda things.
+  
+3. What would you not hand to an AI tool next time, and why?  
+   Well, if I have more time to digest and understand this API structure and Rover lab, I'll probably be better prepared and can manage to do it on my own without AI help. However, as I said, with a very limited amount of time and so many projects that need to be done, AI is still a good tool to speed up the progress. But I don't trust AI 100%, because sometimes if it misunderstands your prompt, it might give you a wrong answer, so I'll always check what it gives me first before I put it into my project.
+   
+4. One thing you understand now because you had to fix or question an AI answer.  
+   Probably the entire project, such as how I can use the UserApi.http and Swagger UI to test things. 
