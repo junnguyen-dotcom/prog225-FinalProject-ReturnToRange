@@ -86,6 +86,30 @@ public sealed class ReturnNotificationFeedTests : IDisposable
         Assert.Equal("interrupted", feed.GetForDriver("alice", false)[1].Outcome);
     }
 
+    // The history combines both events and leaves unavailable older information unknown.
+    [Fact]
+    public void HistoryCombinesOutcomesAndPreservesUnknownOlderFields()
+    {
+        var history = new ReturnHistoryLog(_historyPath);
+        Guid older = Guid.NewGuid();
+        Guid recent = Guid.NewGuid();
+        history.Start(older, "rover-1", "alice");
+        history.Finish(older, "rover-1", "alice", "completed", null);
+        history.Start(recent, "rover-1", "bob", "manual");
+        Assert.Null(history.GetAll()[0].Outcome);
+        history.Finish(recent, "rover-1", "bob", "obstacle", "IR", "manual", 12.5);
+
+        var records = history.GetAll();
+        Assert.Equal(2, records.Count);
+        Assert.Equal(recent, records[0].ReturnId);
+        Assert.Equal("manual", records[0].Reason);
+        Assert.Equal(12.5, records[0].DistanceCm);
+        Assert.Equal("obstacle", records[0].Outcome);
+        Assert.NotNull(records[0].FinishedAt);
+        Assert.Null(records[1].Reason);
+        Assert.Null(records[1].DistanceCm);
+    }
+
     // Extension: corrupted read receipts must be reported rather than silently discarded.
     [Fact]
     public void InvalidReceiptsFailExplicitly()

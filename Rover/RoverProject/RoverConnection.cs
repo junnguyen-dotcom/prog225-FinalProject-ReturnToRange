@@ -103,7 +103,8 @@ namespace RoverProject
             }
             catch (Exception ex)
             {
-                reason = $"Connection lost: {ex.Message}";
+                // Include inner exception details to help diagnose socket failures.
+                reason = $"Connection lost: {ex}";
             }
 
             Disconnected?.Invoke(reason);

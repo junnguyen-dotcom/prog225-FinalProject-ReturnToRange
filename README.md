@@ -1,5 +1,40 @@
 # Return to Range
 
+## Route 2 API
+
+These endpoints use the existing bearer-token scopes:
+
+| Method and endpoint | Scope | Purpose |
+| --- | --- | --- |
+| `PUT /api/rovers/{id}/home` | `rover.admin` | Set the stopped rover's current estimated pose as home. |
+| `GET /api/rovers/{id}/pose` | `rover.read` | Get estimated coordinates, heading, home, and straight-line distance from home. |
+| `GET /api/rovers/{id}/trail` | `rover.read` | Get the recorded poses since home, including return travel. |
+| `POST /api/rovers/{id}/return` | `rover.drive` | Ask the last driver or an admin to start a return. |
+| `GET /api/rovers/{id}/return-settings` | `rover.read` | View the running settings and whether return is enabled. |
+| `PUT /api/rovers/{id}/return-settings` | `rover.admin` | Change the running quiet time, power, and home radius. |
+| `GET /api/returns` | `rover.read` | View all drivers' return attempts, reasons, estimated return distances, and outcomes. |
+
+`rover.admin` also requires the admin role. Example settings body:
+
+```json
+{ "quietTimeSeconds": 5, "returnPower": 20, "homeRadiusCm": 2 }
+```
+
+Quiet time and radius must be positive; power must be from 10 to 100. Settings
+last until the API restarts. They cannot enable return when it is disabled in
+the rover's configuration. The current real-rover profile is uncalibrated
+and return remains disabled. Do not enable it until the rover is calibrated
+and its obstacle detection and stopping behavior have been verified.
+
+Manual returns require a connected, calibrated, enabled rover and fresh, clear
+front-sensor readings. A manual request stops the current drive before checking
+the route and sensors, even if the return is then rejected. A `202 Accepted` response means the return task was
+started, not that the rover reached home or physically received a command;
+check `/api/returns` for its outcome. Pose, distance, and arrival are
+estimates, not physical measurements. Older history entries do not have a
+reason or distance and show those values as `null`. Home and the active trail
+are reset when the API restarts; the history is retained.
+
 ## Extension proposal: return notification feed
 
 Add an API notification feed so a driver can see what happened while they were
@@ -69,3 +104,10 @@ The API saves a picture from the latest camera frame only if it is at most two
 seconds old. The photo location is the pose at the sample that crossed the
 metre boundary, so it may be slightly beyond exactly 100 cm. The camera reader
 remains active until the rover disconnects or UserApi stops.
+
+## Drive and stop responses
+
+Drive requests return HTTP 503 when the rover is disconnected. Stop requests
+still clear the API's local motor state, but return HTTP 503 if the rover is
+disconnected. When connected, a successful stop response contains
+`stopRequested: true`; it does not confirm that the physical rover stopped.

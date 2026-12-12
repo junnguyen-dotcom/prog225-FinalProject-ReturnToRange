@@ -168,6 +168,68 @@ app.MapPost("/api/notifications/{returnId:guid}/{eventName}/read",
 app.MapGet("/api/rovers", (RoverManager manager) => manager.RoverIds)
     .RequireAuthorization("rover.read");
 
+// Route 2: choose the rover's current estimated position as its new home.
+app.MapPut("/api/rovers/{id}/home", (string id, RoverManager manager) =>
+{
+    RoverManager.RouteFailure failure = manager.SetHome(id, out var status);
+    return status is not null ? Results.Ok(status) : RouteError(id, failure);
+}).RequireAuthorization("rover.admin")
+  .WithSummary("Set the current estimated pose as home");
+
+// Route 2: expose the estimate and its straight-line distance from the selected home.
+app.MapGet("/api/rovers/{id}/pose", (string id, RoverManager manager) =>
+{
+    RoverManager.RouteFailure failure = manager.GetPose(id, out var status);
+    return status is not null
+        ? Results.Ok(new { id, status.Pose.XCm, status.Pose.YCm, status.Pose.HeadingDegrees,
+            status.Home, status.DistanceFromHomeCm })
+        : RouteError(id, failure);
+}).RequireAuthorization("rover.read")
+  .WithSummary("Get the estimated pose and distance from home");
+
+// Route 2: the returned copy contains all recorded poses since home.
+app.MapGet("/api/rovers/{id}/trail", (string id, RoverManager manager) =>
+{
+    RoverManager.RouteFailure failure = manager.GetTrail(id, out var trail);
+    return trail is not null ? Results.Ok(trail) : RouteError(id, failure);
+}).RequireAuthorization("rover.read")
+  .WithSummary("Get the current trail from home");
+
+// Route 2: a driver or admin can request the same guarded return used by the watchdog.
+app.MapPost("/api/rovers/{id}/return", (string id, ClaimsPrincipal user, RoverManager manager) =>
+{
+    string? userId = user.FindFirstValue("sub");
+    if (string.IsNullOrWhiteSpace(userId))
+        return Results.Unauthorized();
+    RoverManager.RouteFailure failure = manager.StartManualReturn(id, userId, user.IsInRole("admin"), out var returnId);
+    return returnId is not null
+        ? Results.Accepted("/api/returns", new { id, returnId, returnStarted = true })
+        : RouteError(id, failure);
+}).RequireAuthorization("rover.drive")
+  .WithSummary("Request a return along the saved trail");
+
+// Route 2: changing settings does not enable return on a disabled rover.
+app.MapGet("/api/rovers/{id}/return-settings", (string id, RoverManager manager) =>
+{
+    RoverManager.RouteFailure failure = manager.GetReturnSettings(id, out var settings);
+    return settings is not null ? Results.Ok(settings) : RouteError(id, failure);
+}).RequireAuthorization("rover.read")
+  .WithSummary("Get the running return settings");
+
+app.MapPut("/api/rovers/{id}/return-settings",
+    (string id, RoverManager.ReturnSettingsUpdate update, RoverManager manager) =>
+    {
+        RoverManager.RouteFailure failure = manager.UpdateReturnSettings(id, update, out var settings);
+        return settings is not null ? Results.Ok(settings) : RouteError(id, failure);
+    }).RequireAuthorization("rover.admin")
+      .WithSummary("Update the running return settings")
+      .WithDescription("Changes last until the API restarts; disabled returns cannot be enabled here.");
+
+// Route 2: return one summary per attempt, including in-progress and older records.
+app.MapGet("/api/returns", (ReturnHistoryLog history) => Results.Ok(history.GetAll()))
+    .RequireAuthorization("rover.read")
+    .WithSummary("Get return history for all rovers");
+
 // Extension: list saved pictures and report any missed captures for this rover.
 app.MapGet("/api/rovers/{id}/breadcrumbs", (string id, RoverManager manager, BreadcrumbStore store) =>
 {
@@ -255,8 +317,15 @@ app.MapPost("/api/rovers/{id}/drive",
             return Results.Unauthorized();
 
         // Requirement 6: use the token's admin role when checking who may take over a return.
-        if (!manager.TryDrive(id, userId, command.Left, command.Right, user.IsInRole("admin")))
+        if (!manager.TryDrive(id, userId, command.Left, command.Right, user.IsInRole("admin"), out var failure))
+        {
+            // A disconnected rover cannot accept a drive command; it is not an ownership conflict.
+            if (failure == RoverManager.DriveFailure.Disconnected)
+                return Results.Json(new { error = $"Rover '{id}' is disconnected." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (failure == RoverManager.DriveFailure.RoverNotFound)
+                return Results.NotFound(new { error = $"Rover '{id}' was not found." });
             return Results.Conflict(new { error = "Another driver currently controls this rover." });
+        }
 
         return Results.Ok(new { id, command.Left, command.Right });
     })
@@ -270,10 +339,16 @@ app.MapPost("/api/rovers/{id}/stop",
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (!manager.StopAndRelease(id, userId))
+        if (!manager.StopAndRelease(id, userId, out var failure))
+        {
+            // Local motor state is cleared, but a disconnected physical rover cannot confirm the stop.
+            if (failure == RoverManager.StopFailure.Disconnected)
+                return Results.Json(new { error = $"Rover '{id}' is disconnected; its physical stop cannot be confirmed." }, statusCode: StatusCodes.Status503ServiceUnavailable);
             return Results.NotFound(new { error = $"Rover '{id}' was not found." });
+        }
 
-        return Results.Ok(new { id, stopped = true });
+        // The rover protocol does not acknowledge that a physical stop occurred.
+        return Results.Ok(new { id, stopRequested = true });
     })
 .RequireAuthorization();
 
@@ -400,3 +475,20 @@ static bool HasScope(ClaimsPrincipal user, string scope)
     string scopes = user.FindFirstValue("scope") ?? "";
     return scopes.Split(' ').Contains(scope);
 }
+
+// Explain rejected route operations without claiming that a rover moved or stopped.
+static IResult RouteError(string id, RoverManager.RouteFailure failure) => failure switch
+{
+    RoverManager.RouteFailure.RoverNotFound => Results.NotFound(new { error = $"Rover '{id}' was not found." }),
+    RoverManager.RouteFailure.Disconnected => Results.Json(new { error = "The rover is disconnected." },
+        statusCode: StatusCodes.Status503ServiceUnavailable),
+    RoverManager.RouteFailure.NotDriver => Results.Json(new { error = "Only the last driver or an admin can start the return." },
+        statusCode: StatusCodes.Status403Forbidden),
+    RoverManager.RouteFailure.InvalidSettings => Results.BadRequest(new { error = "Quiet time and home radius must be positive; return power must be from 10 to 100." }),
+    RoverManager.RouteFailure.Uncalibrated => Results.Conflict(new { error = "The rover has no calibration or estimated pose." }),
+    RoverManager.RouteFailure.Disabled => Results.Conflict(new { error = "Return is disabled in this rover's configuration." }),
+    RoverManager.RouteFailure.Busy => Results.Conflict(new { error = "The rover is moving or a return is still active." }),
+    RoverManager.RouteFailure.NoTrail => Results.Conflict(new { error = "The rover is already at home or has no return trail." }),
+    RoverManager.RouteFailure.UnsafeSensors => Results.Conflict(new { error = "Fresh, clear obstacle sensor readings are required." }),
+    _ => Results.Problem("The route operation could not be completed.")
+};

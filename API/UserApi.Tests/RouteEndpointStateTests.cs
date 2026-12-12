@@ -1,0 +1,110 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using UserApi.Api;
+
+namespace UserApi.Tests;
+
+public sealed class RouteEndpointStateTests
+{
+    // The pose and trail are snapshots in the estimator's original coordinate system.
+    [Fact]
+    public async Task PoseAndTrailReflectEstimatedMotion()
+    {
+        await using var fixture = new Fixture();
+        Assert.Equal(RoverManager.RouteFailure.None, fixture.Manager.GetPose("sim", out var initial));
+        Assert.NotNull(initial);
+        Assert.Equal(0, initial.DistanceFromHomeCm);
+        Assert.True(fixture.Manager.TryGetRover("sim", out var rover));
+        Assert.NotNull(rover);
+
+        rover.Drive(50, 50);
+        await Task.Delay(80);
+        rover.Stop();
+
+        Assert.Equal(RoverManager.RouteFailure.None, fixture.Manager.GetPose("sim", out var moved));
+        Assert.NotNull(moved);
+        Assert.True(moved.DistanceFromHomeCm > 0);
+        Assert.Equal(0, moved.Home.XCm);
+        Assert.Equal(RoverManager.RouteFailure.None, fixture.Manager.GetTrail("sim", out var trail));
+        Assert.NotNull(trail);
+        Assert.Equal(2, trail.Count);
+        Assert.Equal(moved.Pose, trail[1]);
+        Assert.Equal(RoverManager.RouteFailure.Disconnected, fixture.Manager.SetHome("sim", out _));
+    }
+
+    // Invalid settings and attempts to enable the uncalibrated rover are rejected.
+    [Fact]
+    public async Task SettingsValidateInputAndKeepDisabledRoversDisabled()
+    {
+        await using var fixture = new Fixture();
+        var good = new RoverManager.ReturnSettingsUpdate(8, 30, 3);
+        Assert.Equal(RoverManager.RouteFailure.None, fixture.Manager.UpdateReturnSettings("sim", good, out var saved));
+        Assert.NotNull(saved);
+        Assert.Equal(8, saved.QuietTimeSeconds);
+        Assert.Equal(30, saved.ReturnPower);
+        Assert.Equal(3, saved.HomeRadiusCm);
+
+        Assert.Equal(RoverManager.RouteFailure.InvalidSettings, fixture.Manager.UpdateReturnSettings("sim",
+            new RoverManager.ReturnSettingsUpdate(0, 30, 3), out _));
+        Assert.Equal(RoverManager.RouteFailure.InvalidSettings, fixture.Manager.UpdateReturnSettings("sim",
+            new RoverManager.ReturnSettingsUpdate(8, 9, 3), out _));
+        Assert.Equal(RoverManager.RouteFailure.InvalidSettings, fixture.Manager.UpdateReturnSettings("sim",
+            new RoverManager.ReturnSettingsUpdate(8, 30, double.PositiveInfinity), out _));
+        Assert.Equal(RoverManager.RouteFailure.Disabled, fixture.Manager.UpdateReturnSettings("real", good, out _));
+        Assert.Equal(RoverManager.RouteFailure.None, fixture.Manager.GetReturnSettings("sim", out var unchanged));
+        Assert.Equal(saved, unchanged);
+        Assert.Equal(RoverManager.RouteFailure.None, fixture.Manager.GetReturnSettings("real", out var real));
+        Assert.NotNull(real);
+        Assert.False(real.Enabled);
+        Assert.Null(real.QuietTimeSeconds);
+    }
+
+    // Neither a missing estimate nor a disabled or disconnected rover may start a return.
+    [Fact]
+    public async Task ManualReturnEnforcesOwnershipAndSafetyGates()
+    {
+        await using var fixture = new Fixture();
+        Assert.Equal(RoverManager.RouteFailure.RoverNotFound, fixture.Manager.GetPose("missing", out _));
+        Assert.Equal(RoverManager.RouteFailure.Uncalibrated, fixture.Manager.GetTrail("real", out _));
+        Assert.Equal(RoverManager.RouteFailure.NotDriver, fixture.Manager.StartManualReturn("sim", "other", false, out _));
+        Assert.Equal(RoverManager.RouteFailure.Disconnected, fixture.Manager.StartManualReturn("sim", "admin", true, out _));
+        Assert.Equal(RoverManager.RouteFailure.Disabled, fixture.Manager.StartManualReturn("real", "admin", true, out _));
+        Assert.Empty(fixture.History.GetAll());
+    }
+
+    private sealed class Fixture : IAsyncDisposable
+    {
+        private readonly string _directory = Path.Combine(Path.GetTempPath(), $"route-state-{Guid.NewGuid():N}");
+        private readonly BreadcrumbStore _breadcrumbs;
+        public RoverManager Manager { get; }
+        public ReturnHistoryLog History { get; }
+
+        public Fixture()
+        {
+            Directory.CreateDirectory(_directory);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Rovers:0:Id"] = "sim",
+                ["Rovers:0:Host"] = "localhost",
+                ["Rovers:0:Calibration:LeftSpeedCmPerSecondAt100"] = "40",
+                ["Rovers:0:Calibration:RightSpeedCmPerSecondAt100"] = "40",
+                ["Rovers:0:Calibration:TrackWidthCm"] = "25",
+                ["Rovers:0:Watchdog:ReturnAfterSeconds"] = "60",
+                ["Rovers:1:Id"] = "real",
+                ["Rovers:1:Host"] = "localhost"
+            }).Build();
+            History = new ReturnHistoryLog(Path.Combine(_directory, "history.jsonl"));
+            _breadcrumbs = new BreadcrumbStore(Path.Combine(_directory, "breadcrumbs"), NullLogger<BreadcrumbStore>.Instance);
+            Manager = new RoverManager(config, new DriveLog(Path.Combine(_directory, "drive.jsonl")),
+                new PoseTrailLog(Path.Combine(_directory, "trail.jsonl")), History, _breadcrumbs,
+                new CameraStreamHub(), NullLogger<RoverManager>.Instance);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Manager.DisposeAsync();
+            await _breadcrumbs.DisposeAsync();
+            Directory.Delete(_directory, recursive: true);
+        }
+    }
+}

@@ -43,13 +43,49 @@ public class TrailSimplifierTests
         Assert.Equal(trail, TrailSimplifier.Simplify(trail));
     }
 
-    // Requirement 8: a reversal must remain in the trail even when the points are collinear.
+    // Requirements 4 and 8: remove travel that was retraced along the same line.
     [Fact]
-    public void ReversalsArePreserved()
+    public void StraightReversalKeepsOnlyTheUnrepeatedPath()
     {
         RoverPose[] trail = [new(0, 0, 0), new(2, 0, 0), new(1, 0, 0)];
 
+        Assert.Equal(new[] { trail[0], trail[2] }, TrailSimplifier.Simplify(trail));
+    }
+
+    // Requirements 4 and 8: an in-place turn does not prevent removing a retraced segment.
+    [Fact]
+    public void TurnaroundAndRetracedSegmentAreRemoved()
+    {
+        RoverPose[] trail =
+        [
+            new(0, 0, 0), new(4, 0, 0), new(4, 0, 90),
+            new(4, 0, 180), new(1, 0, 180)
+        ];
+
+        Assert.Equal(new[] { trail[0], trail[4] }, TrailSimplifier.Simplify(trail));
+        Assert.Equal(new[] { trail[0] }, TrailSimplifier.CreateReturnWaypoints(trail));
+    }
+
+    // Requirement 8: a return that bends away from the original segment keeps the turn.
+    [Fact]
+    public void TurnaroundWithABendIsPreserved()
+    {
+        RoverPose[] trail =
+        [
+            new(0, 0, 0), new(4, 0, 0), new(4, 0, 180),
+            new(1, 0.001, 180)
+        ];
+
         Assert.Equal(trail, TrailSimplifier.Simplify(trail));
+    }
+
+    // Requirement 8: preserve the final position when reversing beyond the starting point.
+    [Fact]
+    public void ReversalBeyondStartingPointKeepsBothEndpoints()
+    {
+        RoverPose[] trail = [new(0, 0, 0), new(2, 0, 0), new(-1, 0, 0)];
+
+        Assert.Equal(new[] { trail[0], trail[2] }, TrailSimplifier.Simplify(trail));
     }
 
     // Requirement 8: a change in heading is retained, even at the same position.
@@ -59,5 +95,30 @@ public class TrailSimplifierTests
         RoverPose[] trail = [new(0, 0, 0), new(0, 0, 90), new(1, 0, 90)];
 
         Assert.Equal(trail, TrailSimplifier.Simplify(trail));
+    }
+
+    // Requirements 4 and 8: return waypoints follow the simplified trail in reverse.
+    [Fact]
+    public void ReturnWaypointsSimplifyStraightSegmentsAndPreserveTurns()
+    {
+        RoverPose[] trail =
+        [
+            new(0, 0, 0), new(1, 0, 0), new(2, 0, 0),
+            new(2, 0, 90), new(2, 1, 90), new(2, 2, 90)
+        ];
+        RoverPose[] original = trail.ToArray();
+
+        var waypoints = TrailSimplifier.CreateReturnWaypoints(trail);
+
+        Assert.Equal(new[] { trail[3], trail[2], trail[0] }, waypoints);
+        Assert.Equal(original, trail);
+    }
+
+    // Requirement 4: a trail with no previous point has nowhere to return.
+    [Fact]
+    public void ReturnWaypointsRequireAPreviousPoint()
+    {
+        Assert.Empty(TrailSimplifier.CreateReturnWaypoints(Array.Empty<RoverPose>()));
+        Assert.Empty(TrailSimplifier.CreateReturnWaypoints(new[] { new RoverPose(0, 0, 0) }));
     }
 }

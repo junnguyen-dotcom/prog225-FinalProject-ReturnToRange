@@ -18,7 +18,14 @@ namespace UserApi.Api
             DateTimeOffset Timestamp,
             string? Driver,
             string? Outcome,
-            string? Detail);
+            string? Detail,
+            string? Reason = null,
+            double? DistanceCm = null);
+
+        // Combine the two saved events into one API-friendly record per return.
+        public sealed record ReturnRecord(Guid ReturnId, string RoverId, DateTimeOffset StartedAt,
+            DateTimeOffset? FinishedAt, string? Driver, string? Reason, double? DistanceCm,
+            string? Outcome, string? Detail);
 
         public ReturnHistoryLog(string filePath)
         {
@@ -27,15 +34,16 @@ namespace UserApi.Api
         }
 
         // Requirement 7: save the start before moving, so even an interrupted return has a record.
-        public void Start(Guid returnId, string roverId, string? driver)
+        public void Start(Guid returnId, string roverId, string? driver, string? reason = null)
         {
-            Append(new HistoryEntry("started", returnId, roverId, DateTimeOffset.UtcNow, driver, null, null));
+            Append(new HistoryEntry("started", returnId, roverId, DateTimeOffset.UtcNow, driver, null, null, reason));
         }
 
         // Requirement 7: link the final outcome to its start using the same return ID.
-        public void Finish(Guid returnId, string roverId, string? driver, string outcome, string? detail)
+        public void Finish(Guid returnId, string roverId, string? driver, string outcome, string? detail,
+            string? reason = null, double? distanceCm = null)
         {
-            Append(new HistoryEntry("finished", returnId, roverId, DateTimeOffset.UtcNow, driver, outcome, detail));
+            Append(new HistoryEntry("finished", returnId, roverId, DateTimeOffset.UtcNow, driver, outcome, detail, reason, distanceCm));
         }
 
         private void Append(HistoryEntry entry)
@@ -64,7 +72,27 @@ namespace UserApi.Api
 
             // Requirement 7: a start with no finish means the previous API process was interrupted.
             foreach (HistoryEntry entry in pending.Values)
-                Finish(entry.ReturnId, entry.RoverId, entry.Driver, "interrupted", "API stopped before the return finished.");
+                Finish(entry.ReturnId, entry.RoverId, entry.Driver, "interrupted",
+                    "API stopped before the return finished.", entry.Reason);
+        }
+
+        // Old records have no reason or distance; leave those values unknown rather than inventing them.
+        public IReadOnlyList<ReturnRecord> GetAll()
+        {
+            List<HistoryEntry> entries = ReadEntries();
+            Dictionary<Guid, HistoryEntry> finishes = entries
+                .Where(entry => entry.Event == "finished")
+                .ToDictionary(entry => entry.ReturnId);
+            return entries.Where(entry => entry.Event == "started")
+                .Select(start =>
+                {
+                    finishes.TryGetValue(start.ReturnId, out HistoryEntry? finish);
+                    return new ReturnRecord(start.ReturnId, start.RoverId, start.Timestamp,
+                        finish?.Timestamp, start.Driver, start.Reason ?? finish?.Reason,
+                        finish?.DistanceCm, finish?.Outcome, finish?.Detail);
+                })
+                .Reverse()
+                .ToArray();
         }
 
         // Extension: read a consistent snapshot so the feed never sees a partially written line.
