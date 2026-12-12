@@ -20,7 +20,8 @@ namespace UserApi
         public enum RouteFailure { None, RoverNotFound, Disconnected, Uncalibrated, Disabled, Busy, NotDriver, NoTrail, UnsafeSensors, InvalidSettings }
 
         public sealed record PoseStatus(RoverPose Pose, RoverPose Home, double DistanceFromHomeCm);
-        public sealed record ReturnSettings(double? QuietTimeSeconds, int ReturnPower, double HomeRadiusCm, bool Enabled);
+        public sealed record ReturnSettings(double? QuietTimeSeconds, int ReturnPower, double HomeRadiusCm,
+            bool Enabled, bool ManualEnabled);
         public sealed record ReturnSettingsUpdate(double QuietTimeSeconds, int ReturnPower, double HomeRadiusCm);
 
         private readonly Dictionary<string, Rover> _rovers = new(StringComparer.OrdinalIgnoreCase);
@@ -48,6 +49,8 @@ namespace UserApi
         private sealed class RoverWatchdogState
         {
             public TimeSpan? ReturnAfter { get; set; }
+            // Manual return can be enabled without starting the automatic watchdog.
+            public bool ManualReturnEnabled { get; init; }
             public int ReturnPower { get; set; } = 20;
             public double HomeRadiusCm { get; set; } = 2;
             // Requirement 4: opt in to the simulator-first shortcut rather than enabling it on every rover.
@@ -132,10 +135,13 @@ namespace UserApi
 
                 RoverCalibration? calibration = ReadCalibration(section, id);
                 TimeSpan? returnAfter = ReadReturnAfter(section, id);
-                if (returnAfter is not null && calibration is null)
+                // Preserve manual-return behavior for existing watchdog-enabled configurations.
+                bool manualReturnEnabled = section.GetValue<bool?>("Watchdog:ManualReturnEnabled")
+                    ?? (returnAfter is not null);
+                if ((returnAfter is not null || manualReturnEnabled) && calibration is null)
                 {
                     throw new InvalidOperationException(
-                        $"Rover '{id}' needs calibration to enable its watchdog return.");
+                        $"Rover '{id}' needs calibration to enable a return.");
                 }
 
                 Rover rover = new(calibration);
@@ -145,6 +151,7 @@ namespace UserApi
                 RoverWatchdogState watchdog = new()
                 {
                     ReturnAfter = returnAfter,
+                    ManualReturnEnabled = manualReturnEnabled,
                     ShortcutEnabled = section.GetValue<bool>("Watchdog:ShortcutEnabled")
                 };
                 _rovers.Add(id, rover);
@@ -360,7 +367,8 @@ namespace UserApi
                 if (!_watchdogs.TryGetValue(id, out RoverWatchdogState? watchdog))
                     return RouteFailure.RoverNotFound;
                 settings = new ReturnSettings(watchdog.ReturnAfter?.TotalSeconds,
-                    watchdog.ReturnPower, watchdog.HomeRadiusCm, watchdog.ReturnAfter is not null);
+                    watchdog.ReturnPower, watchdog.HomeRadiusCm, watchdog.ReturnAfter is not null,
+                    watchdog.ManualReturnEnabled);
                 return RouteFailure.None;
             }
         }
@@ -397,7 +405,8 @@ namespace UserApi
                 watchdog.ReturnAfter = quietTime;
                 watchdog.ReturnPower = update.ReturnPower;
                 watchdog.HomeRadiusCm = update.HomeRadiusCm;
-                settings = new ReturnSettings(quietTime.TotalSeconds, update.ReturnPower, update.HomeRadiusCm, true);
+                settings = new ReturnSettings(quietTime.TotalSeconds, update.ReturnPower, update.HomeRadiusCm,
+                    true, watchdog.ManualReturnEnabled);
                 return RouteFailure.None;
             }
         }
@@ -413,7 +422,7 @@ namespace UserApi
                 RoverWatchdogState watchdog = _watchdogs[id];
                 if (!isAdmin && !string.Equals(watchdog.LastDriverUserId, userId, StringComparison.Ordinal))
                     return RouteFailure.NotDriver;
-                if (watchdog.ReturnAfter is null)
+                if (!watchdog.ManualReturnEnabled)
                     return RouteFailure.Disabled;
                 if (!rover.IsConnected)
                     return RouteFailure.Disconnected;

@@ -206,7 +206,8 @@ app.MapPost("/api/rovers/{id}/return", (string id, ClaimsPrincipal user, RoverMa
         ? Results.Accepted("/api/returns", new { id, returnId, returnStarted = true })
         : RouteError(id, failure);
 }).RequireAuthorization("rover.drive")
-  .WithSummary("Request a return along the saved trail");
+  .WithSummary("Request a return along the saved trail")
+  .WithDescription("Manual return must be enabled for this rover. Requires a connected rover and fresh, clear sensors.");
 
 // Route 2: changing settings does not enable return on a disabled rover.
 app.MapGet("/api/rovers/{id}/return-settings", (string id, RoverManager manager) =>
@@ -220,10 +221,12 @@ app.MapPut("/api/rovers/{id}/return-settings",
     (string id, RoverManager.ReturnSettingsUpdate update, RoverManager manager) =>
     {
         RoverManager.RouteFailure failure = manager.UpdateReturnSettings(id, update, out var settings);
+        if (failure == RoverManager.RouteFailure.Disabled)
+            return Results.Conflict(new { error = "Automatic return settings cannot be changed while automatic return is disabled." });
         return settings is not null ? Results.Ok(settings) : RouteError(id, failure);
     }).RequireAuthorization("rover.admin")
       .WithSummary("Update the running return settings")
-      .WithDescription("Changes last until the API restarts; disabled returns cannot be enabled here.");
+      .WithDescription("Changes last until the API restarts; automatic return must already be enabled.");
 
 // Route 2: return one summary per attempt, including in-progress and older records.
 app.MapGet("/api/returns", (ReturnHistoryLog history) => Results.Ok(history.GetAll()))

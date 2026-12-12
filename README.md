@@ -10,7 +10,7 @@ These endpoints use the existing bearer-token scopes:
 | `GET /api/rovers/{id}/pose` | `rover.read` | Get estimated coordinates, heading, home, and straight-line distance from home. |
 | `GET /api/rovers/{id}/trail` | `rover.read` | Get the recorded poses since home, including return travel. |
 | `POST /api/rovers/{id}/return` | `rover.drive` | Ask the last driver or an admin to start a return. |
-| `GET /api/rovers/{id}/return-settings` | `rover.read` | View the running settings and whether return is enabled. |
+| `GET /api/rovers/{id}/return-settings` | `rover.read` | View the running settings and whether automatic and manual return are enabled. |
 | `PUT /api/rovers/{id}/return-settings` | `rover.admin` | Change the running quiet time, power, and home radius. |
 | `GET /api/returns` | `rover.read` | View all drivers' return attempts, reasons, estimated return distances, and outcomes. |
 
@@ -21,12 +21,26 @@ These endpoints use the existing bearer-token scopes:
 ```
 
 Quiet time and radius must be positive; power must be from 10 to 100. Settings
-last until the API restarts. They cannot enable return when it is disabled in
-the rover's configuration. The current real-rover profile is uncalibrated
-and return remains disabled. Do not enable it until the rover is calibrated
-and its obstacle detection and stopping behavior have been verified.
+last until the API restarts. The PUT endpoint cannot enable automatic return;
+it requires the automatic watchdog to already be enabled in the configuration.
+The GET response's `enabled` field describes the automatic watchdog, while
+`manualEnabled` describes the separate manual-return permission.
 
-Manual returns require a connected, calibrated, enabled rover and fresh, clear
+The current real-rover profile enables manual return only. It will not start
+returning just because drive commands stop. Its provisional pose values come
+from short drive and turn tests: the two equal side speeds assume similar motor
+response, and the effective steering width is not the physical wheel spacing.
+Before any physical return, supervise the rover in a clear area with an
+independent power stop ready. These estimates and the front sensors do not
+guarantee the path or a physical stop is safe.
+
+`Watchdog:ManualReturnEnabled` explicitly controls manual return. When omitted,
+manual return follows the existing automatic-watchdog setting for compatibility.
+Both modes require calibration. The manual-only profile uses the default return
+power and home radius; its settings cannot be changed through the PUT endpoint
+while the automatic watchdog is disabled.
+
+Manual returns require a connected, calibrated, manual-enabled rover and fresh, clear
 front-sensor readings. A manual request stops the current drive before checking
 the route and sensors, even if the return is then rejected. A `202 Accepted` response means the return task was
 started, not that the rover reached home or physically received a command;

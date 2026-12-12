@@ -5,7 +5,7 @@
 POST {{host}}/oauth/token
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=password&client_id=classes-gui&username=admin&password=ChangeMe123!&scope=profile%20rover.read%20rover.drive
+grant_type=password&client_id=classes-gui&username=admin&password=ChangeMe123!&scope=profile%20rover.read%20rover.drive%20rover.admin
 
 ### Create user B
 POST {{host}}/api/users/
