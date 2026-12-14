@@ -13,6 +13,8 @@ using UserApi.Api;
 
 namespace UserApi
 {
+    // Coordinates the configured rovers for the API: driving, estimated routes,
+    // return-to-home, safety checks, and the logs that record those operations.
     public sealed class RoverManager : IAsyncDisposable
     {
         public enum DriveFailure { None, RoverNotFound, Disconnected, ControlledByAnotherUser }
@@ -20,8 +22,8 @@ namespace UserApi
         public enum RouteFailure { None, RoverNotFound, Disconnected, Uncalibrated, Disabled, Busy, NotDriver, NoTrail, UnsafeSensors, InvalidSettings }
         //Describe why drive,stop or route operations failed.
 
+        // A single return has a 120-second deadline, including any shortcut attempt.
         private static readonly TimeSpan MaxReturnTime = TimeSpan.FromSeconds(120);
-        //A return attempt has a maximum duration of 120 secs
 
         public sealed record PoseStatus(RoverPose Pose, RoverPose Home, double DistanceFromHomeCm);
         //Estimate current pose, home pose, distance between them
@@ -58,7 +60,8 @@ namespace UserApi
             public DateTime LastCommandUtc { get; set; }
         }
 
-        //3. Watchdog starts return when the driver has been quiet longer than the settings.
+        // Each rover gets its own settings, route, and return-task state. A null
+        // ReturnAfter disables automatic return; manual return is configured separately.
         private sealed class RoverWatchdogState
         {
             public TimeSpan? ReturnAfter { get; set; }
@@ -77,14 +80,15 @@ namespace UserApi
             public List<RoverPose> RecordedTrail { get; } = new();     //Keeps recorded poses since home separately from the active navigation trail
             // Extension: count outbound distance separately for each rover.
             public BreadcrumbDistanceTracker BreadcrumbDistance { get; } = new();
-            public bool ReturnAttempted { get; set; }
-            public bool IsReturning { get; set; }
-            public CancellationTokenSource? ReturnCancellation { get; set; }
-            public Task? ReturnTask { get; set; }
-            public ReturnAttempt? CurrentReturn { get; set; }
+            public bool ReturnAttempted { get; set; } // Prevent repeated watchdog attempts until re-armed.
+            public bool IsReturning { get; set; }     // True while return control is active.
+            public CancellationTokenSource? ReturnCancellation { get; set; } // Interrupts the current return.
+            public Task? ReturnTask { get; set; }      // Tracks the asynchronous return, including cleanup.
+            public ReturnAttempt? CurrentReturn { get; set; } // Outcome and distance for the active attempt.
         }
 
-        // Requirement 7: keep each return's identity and outcome separate from later driver commands.
+        // Keep each return's identity, starting driver, reason, estimated travel,
+        // and eventual outcome separate from later driver commands.
         private sealed class ReturnAttempt
         {
             public Guid Id { get; } = Guid.NewGuid();
@@ -96,6 +100,8 @@ namespace UserApi
             public string? Detail { get; set; }
         }
 
+        // These services persist commands, poses, return outcomes, and camera breadcrumbs.
+        // The camera hub shares the camera reader rather than opening a separate stream.
         private readonly DriveLog _driveLog;
         private readonly PoseTrailLog _poseTrail;
         private readonly ReturnHistoryLog _returnHistory;
@@ -105,6 +111,7 @@ namespace UserApi
         private readonly CancellationTokenSource _watchdogCancellation = new();
         private readonly Task _watchdogTask;
 
+        // The loop checks frequently, but the pose and sensor readings remain estimates.
         private static readonly TimeSpan WatchdogCheckInterval = TimeSpan.FromMilliseconds(100);
         private const double WaypointToleranceCm = 2;
         private const double HeadingToleranceDegrees = 12;
@@ -127,6 +134,8 @@ namespace UserApi
             _breadcrumbs = breadcrumbs;
             _cameraHub = cameraHub;
             _logger = logger;
+            // Build one Rover and one watchdog state per configured ID. Invalid
+            // configuration fails startup rather than enabling unsafe estimates.
             foreach (IConfigurationSection section in
                      configuration.GetSection("Rovers").GetChildren())
             {
@@ -146,6 +155,8 @@ namespace UserApi
                         $"Duplicate rover ID: {id}");
                 }
 
+                // Calibration lets the rover estimate its pose from motor movement.
+                // Returns require it even when only manual return is enabled.
                 RoverCalibration? calibration = ReadCalibration(section, id);
                 TimeSpan? returnAfter = ReadReturnAfter(section, id);
                 // Preserve manual-return behavior for existing watchdog-enabled configurations.
@@ -204,11 +215,15 @@ namespace UserApi
                     "No rovers are configured in appsettings.json.");
             }
 
+            // One background loop watches all configured rovers until disposal.
             _watchdogTask = Task.Run(() => WatchdogLoopAsync(_watchdogCancellation.Token));
         }
 
+        // Expose the configured IDs without exposing the rover dictionary itself.
         public IReadOnlyCollection<string> RoverIds => _rovers.Keys;
 
+        // Calibration is optional as a whole, but all three values are required
+        // together. RoverCalibration validates the actual numeric ranges.
         private static RoverCalibration? ReadCalibration(IConfigurationSection roverSection, string roverId)
         {
             IConfigurationSection calibration = roverSection.GetSection("Calibration");
@@ -234,6 +249,8 @@ namespace UserApi
             }
         }
 
+        // Convert the configured quiet period to a duration; no value means the
+        // watchdog will not start returns automatically for this rover.
         private static TimeSpan? ReadReturnAfter(IConfigurationSection roverSection, string roverId)
         {
             double? seconds = roverSection.GetSection("Watchdog")
@@ -250,6 +267,8 @@ namespace UserApi
             return TimeSpan.FromSeconds(seconds.Value);
         }
 
+        // Called when the rover updates its estimated pose. Keep the full
+        // recorded history separate from the route that a return will follow.
         private void RecordPose(string roverId, Rover rover, RoverWatchdogState watchdog, RoverPose pose)
         {
             lock (_driveLock)
@@ -279,6 +298,8 @@ namespace UserApi
             }
         }
 
+        // Sensor events can interrupt a return immediately; this complements
+        // the freshness and clearance checks before each forward command.
         private void StopReturnForObstacle(string roverId, Rover rover, RoverWatchdogState watchdog, Sensor sensor)
         {
             bool obstacle = sensor switch
@@ -314,6 +335,7 @@ namespace UserApi
             }
         }
 
+        // TryGetValue returns false for an unknown ID instead of throwing.
         public bool TryGetRover(string id, out Rover? rover)
         {
             return _rovers.TryGetValue(id, out rover);
@@ -334,7 +356,7 @@ namespace UserApi
             }
         }
 
-        // Copy the trail while locked so callers cannot modify the active return route.
+        // Copy the full recorded trail while locked so callers cannot modify it.
         public RouteFailure GetTrail(string id, out IReadOnlyList<RoverPose>? trail)
         {
             trail = null;
@@ -382,6 +404,8 @@ namespace UserApi
             }
         }
 
+        // Return a snapshot of the current in-memory settings, including
+        // whether automatic and manual return are enabled.
         public RouteFailure GetReturnSettings(string id, out ReturnSettings? settings)
         {
             settings = null;
@@ -405,6 +429,7 @@ namespace UserApi
                 !double.IsFinite(update.HomeRadiusCm) || update.HomeRadiusCm <= 0)
                 return RouteFailure.InvalidSettings;
 
+            // Validate conversion separately: even a finite double can exceed TimeSpan's range.
             TimeSpan quietTime;
             try
             {
@@ -455,6 +480,7 @@ namespace UserApi
                     return RouteFailure.Busy;
 
                 // Stop the previous command and record its final estimated pose before planning.
+                // The route must have somewhere to go, and the front readings must be safe.
                 rover.Stop();
                 if (rover.EstimatedPose is not { } currentPose)
                     return RouteFailure.Uncalibrated;
@@ -514,6 +540,8 @@ namespace UserApi
                     return false;
                 }
 
+                // Cancel before issuing manual movement, then keep the remaining
+                // route usable if control was taken over partway home.
                 bool wasReturning = watchdog.IsReturning;
                 CancelReturn(watchdog, "taken_over", userId);
 
@@ -535,6 +563,8 @@ namespace UserApi
                         RebaseTrailAtCurrentPose(watchdog, currentPose);
                 }
 
+                // This new command both owns the short drive window and re-arms
+                // the watchdog's quiet-time countdown for this driver.
                 DateTime commandTime = DateTime.UtcNow;
                 watchdog.LastDriverCommandUtc = commandTime;
                 watchdog.LastDriverUserId = userId;
@@ -609,6 +639,8 @@ namespace UserApi
             }
         }
 
+        // Try each configured host. A connection failure is logged and does not
+        // prevent other rovers from connecting; cancellation still propagates.
         public async Task ConnectAllAsync(CancellationToken cancellationToken = default)
         {
             foreach (KeyValuePair<string, Rover> entry in _rovers)
@@ -625,6 +657,8 @@ namespace UserApi
             }
         }
 
+        // Signal the return task to stop and retain the first interruption reason
+        // for history. Callers decide how to update the route and motor state.
         private static void CancelReturn(RoverWatchdogState watchdog, string outcome, string userId)
         {
             // Requirement 7: record who interrupted an active return, without overwriting an earlier outcome.
@@ -637,6 +671,8 @@ namespace UserApi
             watchdog.ReturnAttempted = false;
         }
 
+        // After an interrupted return, discard the portion beyond the nearest
+        // saved waypoint and attach the current pose to the remaining home route.
         private static void RebaseTrailAtCurrentPose(RoverWatchdogState watchdog, RoverPose currentPose)
         {
             if (watchdog.Trail.Count == 0)
@@ -667,6 +703,8 @@ namespace UserApi
             watchdog.Trail.AddRange(route);
         }
 
+        // Periodically start one return after a driver has been quiet long enough.
+        // The shared lock keeps decisions and state changes together with API requests.
         private async Task WatchdogLoopAsync(CancellationToken cancellationToken)
         {
             using var timer = new PeriodicTimer(WatchdogCheckInterval);
@@ -679,6 +717,7 @@ namespace UserApi
                         DateTime now = DateTime.UtcNow;
                         foreach (KeyValuePair<string, RoverWatchdogState> entry in _watchdogs)
                         {
+                            // Skip disabled, not-yet-due, already-attempted, or still-running returns.
                             RoverWatchdogState watchdog = entry.Value;
                             if (watchdog.ReturnAfter is not { } returnAfter ||
                                 watchdog.LastDriverCommandUtc is not { } lastCommand ||
@@ -729,7 +768,8 @@ namespace UserApi
             }
         }
 
-        // Both manual and watchdog returns follow the same recorded route and obstacle checks.
+        // Called while _driveLock is held. Both manual and watchdog returns use
+        // the same simplified homeward waypoints and navigation safety checks.
         private Guid StartReturnLocked(string id, Rover rover, RoverWatchdogState watchdog, string reason, CancellationToken cancellationToken)
         {
             IReadOnlyList<RoverPose> waypoints = TrailSimplifier.CreateReturnWaypoints(watchdog.Trail);
@@ -753,6 +793,7 @@ namespace UserApi
                     returnCancellation.Dispose();
             }
 
+            // Capture settings for this attempt before launching it in the background.
             watchdog.ReturnAttempted = true;
             watchdog.IsReturning = true;
             watchdog.CurrentReturn = attempt;
@@ -764,6 +805,8 @@ namespace UserApi
             return attempt.Id;
         }
 
+        // Navigate home asynchronously, recording completion, interruption, or
+        // failure. The deadline covers the entire attempt, not each waypoint.
         private async Task ReturnAlongTrailAsync(
             string roverId,
             Rover rover,
@@ -801,6 +844,8 @@ namespace UserApi
                     }
                 }
 
+                // The final waypoint uses the configured home radius; intermediate
+                // points use the fixed waypoint tolerance.
                 for (int i = 0; i < returnWaypoints.Count; i++)
                 {
                     double tolerance = i == returnWaypoints.Count - 1 ? homeRadius : WaypointToleranceCm;
@@ -889,6 +934,8 @@ namespace UserApi
             }
             finally
             {
+                // Attempt to finish the history entry and always release the token source.
+                // Reference checks avoid clearing a different attempt's state.
                 string outcome;
                 string? detail;
                 lock (_driveLock)
@@ -936,6 +983,7 @@ namespace UserApi
             return DistanceBetween(current, waypoints[^1]) + WaypointToleranceCm < trailLength;
         }
 
+        // Straight-line distance in the estimated X/Y plane, in centimeters.
         private static double DistanceBetween(RoverPose a, RoverPose b) =>
             Math.Sqrt(Math.Pow(a.XCm - b.XCm, 2) + Math.Pow(a.YCm - b.YCm, 2));
 
@@ -960,10 +1008,13 @@ namespace UserApi
             return connected &&
                 Fresh(distanceUpdated) && Fresh(leftUpdated) && Fresh(rightUpdated) &&
                 !leftBlocked && !rightBlocked &&
-                // after: no echo (null) or 0 means nothing in range; the IR sensors cover very close objects
+                // No echo (null) or a nonpositive reading means nothing in range;
+                // the IR sensors also check for close obstacles.
                 (distance is not { } d || d <= 0 || d >= requiredDistanceCm);
         }
 
+        // Repeatedly turn or drive toward one waypoint. False means the deadline
+        // expired or usable clearance could not be established; cancellation throws.
         private async Task<bool> NavigateToAsync( Rover rover, RoverPose waypoint, bool shortcut, List<RoverPose>? shortcutTrail,
     int power, double tolerance, DateTime deadlineUtc, CancellationToken cancellationToken)
         {
@@ -1018,6 +1069,8 @@ namespace UserApi
                             turning = false;
                         }
 
+                        // A shortcut requires clearance to its target plus a buffer;
+                        // the saved route requires the ordinary forward buffer.
                         double clearance = shortcut
                             ? DistanceBetween(current, waypoint) + ReturnClearanceCm
                             : ReturnClearanceCm;
@@ -1047,6 +1100,8 @@ namespace UserApi
             }
         }
 
+        // Return a motor command rather than moving the rover here. Normalize the
+        // heading error to choose the shorter turn, then drive straight when aligned.
         private static (int Left, int Right, bool Reached) ReturnCommand(RoverPose current, RoverPose target, int power, double tolerance)
         {
             double deltaX = target.XCm - current.XCm;
@@ -1070,6 +1125,8 @@ namespace UserApi
             return (power, power, false);
         }
 
+        // Stop the watchdog, cancel and await any return tasks, then dispose
+        // each rover so background activity does not outlive the manager.
         public async ValueTask DisposeAsync()
         {
             _watchdogCancellation.Cancel();
