@@ -44,14 +44,14 @@ builder.Services.AddSingleton(new ClientStore(dataFolder));
 builder.Services.AddSingleton(new RefreshTokenStore(dataFolder, oauth.RefreshTokenDays));
 builder.Services.AddSingleton(new JwtTokenService(signingKey, oauth));
 // Store the runtime drive log in the API's Data folder.
-builder.Services.AddSingleton(new DriveLog(Path.Combine(dataFolder, "drive-log.json")));
+builder.Services.AddSingleton(new DriveLog(Path.Combine(dataFolder, "drive-log.jsonl")));
 // Store the estimated rover trail beside the other runtime data.
-builder.Services.AddSingleton(new PoseTrailLog(Path.Combine(dataFolder, "pose-trail.json")));
+builder.Services.AddSingleton(new PoseTrailLog(Path.Combine(dataFolder, "pose-trail.jsonl")));
 // Requirement 7: save each automatic return and its outcome in the Data folder.
-builder.Services.AddSingleton(new ReturnHistoryLog(Path.Combine(dataFolder, "return-history.json")));
+builder.Services.AddSingleton(new ReturnHistoryLog(Path.Combine(dataFolder, "return-history.jsonl")));
 // Extension: keep notification read receipts separate from the return history.
 builder.Services.AddSingleton(services => new ReturnNotificationFeed(
-    services.GetRequiredService<ReturnHistoryLog>(), Path.Combine(dataFolder, "notification-reads.json")));
+    services.GetRequiredService<ReturnHistoryLog>(), Path.Combine(dataFolder, "notification-reads.jsonl")));
 builder.Services.AddSingleton<CameraTicketStore>();
 builder.Services.AddSingleton<CameraStreamHub>();
 // Extension: save breadcrumb images under Data without blocking rover commands.
