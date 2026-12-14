@@ -89,7 +89,7 @@ public sealed class ManualReturnIntegrationTests
     }
 
     // Accept a single loopback WebSocket without connecting to a running simulator or rover.
-    private sealed class FakeRoverServer : IAsyncDisposable
+    internal sealed class FakeRoverServer : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();

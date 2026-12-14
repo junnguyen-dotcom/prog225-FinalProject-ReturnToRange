@@ -6,8 +6,10 @@ namespace UserApi
 {
     public sealed class CameraTicketStore
     {
-        // Tickets can be used to open a stream for 30 seconds after they are issued.
-        private static readonly TimeSpan TicketLifetime = TimeSpan.FromSeconds(30);
+        private readonly TimeSpan _lifetime;
+
+        public CameraTicketStore() : this(TimeSpan.FromSeconds(30)) { }
+        public CameraTicketStore(TimeSpan lifetime) => _lifetime = lifetime;
         private readonly object _lock = new();
         private readonly Dictionary<string, TicketInfo> _tickets = new();
 
@@ -18,7 +20,7 @@ namespace UserApi
             // Use a random, hard-to-guess value instead of an access token in the image URL.
             string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             DateTimeOffset now = DateTimeOffset.UtcNow;
-            DateTimeOffset expiresAt = now.Add(TicketLifetime);
+            DateTimeOffset expiresAt = now.Add(_lifetime);
 
             lock (_lock)
             {

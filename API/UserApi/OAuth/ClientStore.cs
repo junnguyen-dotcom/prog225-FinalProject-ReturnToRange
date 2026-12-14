@@ -24,7 +24,7 @@ namespace UserApi.OAuth
                     Name = "ClasesGUI MAUI app",
                     ClientSecretHash = null,
                     AllowedGrantTypes = new() { "password", "refresh_token" },
-                    AllowedScopes = new() { "profile", "users.admin" }
+                    AllowedScopes = new() { "profile", "users.admin", "rover.read", "rover.drive", "rover.admin" }
                 });
 
                 //A server-side "robot" (e.g) a nightly report). Confidential clientL has a secret.

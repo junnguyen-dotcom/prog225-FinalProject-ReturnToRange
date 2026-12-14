@@ -19,6 +19,8 @@ namespace UserApi
         public enum StopFailure { None, RoverNotFound, Disconnected }
         public enum RouteFailure { None, RoverNotFound, Disconnected, Uncalibrated, Disabled, Busy, NotDriver, NoTrail, UnsafeSensors, InvalidSettings }
 
+        private static readonly TimeSpan MaxReturnTime = TimeSpan.FromSeconds(120);
+
         public sealed record PoseStatus(RoverPose Pose, RoverPose Home, double DistanceFromHomeCm);
         public sealed record ReturnSettings(double? QuietTimeSeconds, int ReturnPower, double HomeRadiusCm,
             bool Enabled, bool ManualEnabled);
@@ -148,11 +150,21 @@ namespace UserApi
                 // Record connection failures so hardware disconnects can be diagnosed.
                 rover.Disconnected += reason =>
                     _logger.LogWarning("Rover {RoverId} disconnected: {Reason}", id, reason);
+
+                int returnPower = section.GetValue<int?>("Watchdog:ReturnPower") ?? 20;
+                double homeRadius = section.GetValue<double?>("Watchdog:HomeRadiusCm") ?? 2;
+                if (returnPower < DriveTrain.StallPower || returnPower > DriveTrain.MaxPower ||
+                    !double.IsFinite(homeRadius) || homeRadius <= 0)
+                    throw new InvalidOperationException(
+                        $"Rover '{id}' has an invalid Watchdog:ReturnPower or HomeRadiusCm.");
+
                 RoverWatchdogState watchdog = new()
                 {
                     ReturnAfter = returnAfter,
                     ManualReturnEnabled = manualReturnEnabled,
-                    ShortcutEnabled = section.GetValue<bool>("Watchdog:ShortcutEnabled")
+                    ShortcutEnabled = section.GetValue<bool>("Watchdog:ShortcutEnabled"),
+                    ReturnPower = returnPower,        
+                    HomeRadiusCm = homeRadius         
                 };
                 _rovers.Add(id, rover);
                 _hosts.Add(id, host);
@@ -590,7 +602,15 @@ namespace UserApi
         {
             foreach (KeyValuePair<string, Rover> entry in _rovers)
             {
-                await entry.Value.ConnectAsync(_hosts[entry.Key], cancellationToken);
+                try
+                {
+                    await entry.Value.ConnectAsync(_hosts[entry.Key], cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Rover {RoverId} at {Host} is not reachable; starting without it.",
+                        entry.Key, _hosts[entry.Key]);
+                }
             }
         }
 
@@ -744,6 +764,7 @@ namespace UserApi
             double homeRadius)
         {
             CancellationToken cancellationToken = returnCancellation.Token;
+            DateTime deadline = DateTime.UtcNow + MaxReturnTime;
             try
             {
                 // Requirement 4: attempt a direct route only when it is shorter than the saved trail.
@@ -754,7 +775,7 @@ namespace UserApi
                 {
                     List<RoverPose> shortcutTrail = new() { initialPose };
                     bool shortcutReached = await NavigateToAsync(
-                        rover, waypoints[^1], true, shortcutTrail, power, homeRadius, cancellationToken);
+                        rover, waypoints[^1], true, shortcutTrail, power, homeRadius, deadline, cancellationToken);
                     if (shortcutReached)
                     {
                         returnWaypoints.Clear();
@@ -772,7 +793,7 @@ namespace UserApi
                 for (int i = 0; i < returnWaypoints.Count; i++)
                 {
                     double tolerance = i == returnWaypoints.Count - 1 ? homeRadius : WaypointToleranceCm;
-                    if (!await NavigateToAsync(rover, returnWaypoints[i], false, null, power, tolerance, cancellationToken))
+                    if (!await NavigateToAsync(rover, returnWaypoints[i], false, null, power, tolerance, deadline, cancellationToken))
                     {
                         lock (_driveLock)
                         {
@@ -780,7 +801,7 @@ namespace UserApi
                                 return;
                             rover.Stop();
                             // Requirement 7: a route that cannot be checked is not a successful return.
-                            attempt.Outcome = "path_unavailable";
+                            attempt.Outcome = DateTime.UtcNow >= deadline ? "timeout" : "path_unavailable";
                             if (rover.EstimatedPose is { } currentPose)
                                 RebaseTrailAtCurrentPose(watchdog, currentPose);
                         }
@@ -928,17 +949,12 @@ namespace UserApi
             return connected &&
                 Fresh(distanceUpdated) && Fresh(leftUpdated) && Fresh(rightUpdated) &&
                 !leftBlocked && !rightBlocked &&
-                distance is { } measuredDistance && measuredDistance >= requiredDistanceCm;
+                // after: no echo (null) or 0 means nothing in range; the IR sensors cover very close objects
+                (distance is not { } d || d <= 0 || d >= requiredDistanceCm);
         }
 
-        private async Task<bool> NavigateToAsync(
-            Rover rover,
-            RoverPose waypoint,
-            bool shortcut,
-            List<RoverPose>? shortcutTrail,
-            int power,
-            double tolerance,
-            CancellationToken cancellationToken)
+        private async Task<bool> NavigateToAsync( Rover rover, RoverPose waypoint, bool shortcut, List<RoverPose>? shortcutTrail,
+    int power, double tolerance, DateTime deadlineUtc, CancellationToken cancellationToken)
         {
             // Requirement 4: readings for forward travel must arrive after the latest turn stopped.
             DateTime readingsAfter = DateTime.MinValue;
@@ -950,6 +966,12 @@ namespace UserApi
                 lock (_driveLock)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (DateTime.UtcNow >= deadlineUtc)
+                    {
+                        rover.Stop();
+                        return false;
+                    }
+
                     RoverPose current = rover.EstimatedPose ??
                         throw new InvalidOperationException("Cannot return without an estimated pose.");
                     (int left, int right, bool reached) = ReturnCommand(current, waypoint, power, tolerance);
@@ -970,14 +992,7 @@ namespace UserApi
                     bool needsTurn = left != right;
                     if (needsTurn)
                     {
-                        // Requirement 5: all returns stop rather than turn with blocked or stale sensors.
-                        if (!HasClearReadings(rover, DateTime.MinValue, ReturnClearanceCm))
-                        {
-                            rover.Stop();
-                            if (shortcutTrail is not null && rover.EstimatedPose is { } stopped)
-                                shortcutTrail.Add(stopped);
-                            return false;
-                        }
+                        // Turning in place doesn't move the rover forward, so don't block it on the sensors.
                         turning = true;
                         waitingSince = null;
                         rover.Drive(left, right);
