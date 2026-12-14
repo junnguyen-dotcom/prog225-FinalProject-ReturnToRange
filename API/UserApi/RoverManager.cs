@@ -24,14 +24,21 @@ namespace UserApi
         //A return attempt has a maximum duration of 120 secs
 
         public sealed record PoseStatus(RoverPose Pose, RoverPose Home, double DistanceFromHomeCm);
+        //Estimate current pose, home pose, distance between them
+        
         public sealed record ReturnSettings(double? QuietTimeSeconds, int ReturnPower, double HomeRadiusCm,
             bool Enabled, bool ManualEnabled);
+        //Group the current return settings. double? means QuietTimeSeconds may be null; that's used when automatic return is disabled.
+        
         public sealed record ReturnSettingsUpdate(double QuietTimeSeconds, int ReturnPower, double HomeRadiusCm);
+        //Holds new settings supplied to the API
 
         //Map rover IDs to rover objects and host addresses.
+        //Comparer means IDs are treated case-insensitively
         private readonly Dictionary<string, Rover> _rovers = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly Dictionary<string, string> _hosts = new(StringComparer.OrdinalIgnoreCase);
+        //Store each rover's network address by ID.
 
         // Protects ownership changes when multiple API requests arrive together.
         private readonly object _driveLock = new();
@@ -40,6 +47,7 @@ namespace UserApi
         private readonly Dictionary<string, DriveOwner> _driveOwners =
             new(StringComparer.OrdinalIgnoreCase);
 
+        //Stores the return/ watchdog state for each rover.
         private readonly Dictionary<string, RoverWatchdogState> _watchdogs =
             new(StringComparer.OrdinalIgnoreCase);
 
@@ -62,11 +70,11 @@ namespace UserApi
             public bool ShortcutEnabled { get; init; }
             public DateTime? LastDriverCommandUtc { get; set; }
             // Requirement 6: retain the last driver even when the ordinary drive lock is released.
-            public string? LastDriverUserId { get; set; }
-            public RoverPose? Home { get; set; }
-            public List<RoverPose> Trail { get; } = new();
+            public string? LastDriverUserId { get; set; }       //Store the last driver's command time and identity
+            public RoverPose? Home { get; set; }                //The saved estimated home pose.
+            public List<RoverPose> Trail { get; } = new();      //The active trail used for navigation
             // The navigation route can be shortened or rebased; this list keeps every pose since home.
-            public List<RoverPose> RecordedTrail { get; } = new();
+            public List<RoverPose> RecordedTrail { get; } = new();     //Keeps recorded poses since home separately from the active navigation trail
             // Extension: count outbound distance separately for each rover.
             public BreadcrumbDistanceTracker BreadcrumbDistance { get; } = new();
             public bool ReturnAttempted { get; set; }
