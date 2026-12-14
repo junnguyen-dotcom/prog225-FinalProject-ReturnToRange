@@ -12,22 +12,23 @@ namespace RoverProject
     /// </summary>
     public class Frame
     {
-        public const byte StartByte = 0xA0;
-        public const byte EndByte = 0xA1;
-        public const int MaxPayloadLength = 64;
+        public const byte StartByte = 0xA0;        //The beginning of a message 
+        public const byte EndByte = 0xA1;          //Its end
+        public const int MaxPayloadLength = 64;    //Limits the data portion to 64 bytes  
 
-        private readonly byte[] _payload;
+        private readonly byte[] _payload;    //stores the message's data. readonly prevents the field from being assigned a different array after construction
         //readonly is a modifier that makes a field assignable only during its declaration or inside the class constructor
         //preventing reassignment afterward
         //It ensures the field cannot be changed once object construction is complete.
 
         public Frame(byte[] payload) //an array with "byte" data type.
         {
-            ArgumentNullException.ThrowIfNull(payload);
+            ArgumentNullException.ThrowIfNull(payload);   //Reject a null payload
             if(payload.Length == 0 || payload.Length > MaxPayloadLength)
             {
                 throw new ArgumentException($"A payload must be 1 to {MaxPayloadLength} bytes.", nameof(payload));
             }
+            //Reject an empty payload or one longer than 64 bytes.
 
             //Copy, so a caller who changes their array later cannot change this frame.
             _payload = (byte[])payload.Clone();
@@ -60,12 +61,12 @@ namespace RoverProject
         ///<summary>The bytes that go over the wire.</summary>
         public byte[] ToBytes()
         {
-            var bytes = new byte[_payload.Length + 4];
+            var bytes = new byte[_payload.Length + 4]; //Create an array large enough for the payload plus four extra bytes: start. length, checksum, and end
             bytes[0] = StartByte;
             bytes[1] = (byte)_payload.Length;
             bytes[2] = Checksum;
             _payload.CopyTo(bytes, 3);
-            bytes[^1] = EndByte;
+            bytes[^1] = EndByte;  //^1 means the last item
             return bytes;
         }
 
@@ -81,17 +82,20 @@ namespace RoverProject
             if(bytes is null || bytes.Length < 5)
             {
                 return false;
+                //Reject null or a message too short
             }
             if (bytes[0] != StartByte || bytes[^1] != EndByte)
             {
                 return false;
+                //Reject a message without the expected start or end marker.
             }
 
-            int length = bytes[1];
+            int length = bytes[1]; // Read the declared payload length from the second byte.
             if (length == 0 || length > MaxPayloadLength || bytes.Length != length + 4)
             {
                 return false;
             }
+            //Reject an empty or oversized payload, or a message whose actual size doesnt match the declared length
 
             frame = new Frame(bytes[3..^1]);
             return true;
@@ -99,8 +103,10 @@ namespace RoverProject
 
         ///<summary>Bytes as hex, e.g. "A0 02 05 04 01 A1".</summary>
         public static string ToHex(byte[] bytes) => string.Join(" ", bytes.Select(b => b.ToString("X2")));
-
+        //Convert each byte to a two-digit hexadecimal string, then join them with spaces.
+        
         public override string ToString() => $"Frame[{Length}]: {ToHex(_payload)}";
+        //When a frame is converted to text, display its payload length and payload bytes in hexadecimal.
     }
 
 }
