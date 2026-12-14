@@ -26,19 +26,21 @@ it requires the automatic watchdog to already be enabled in the configuration.
 The GET response's `enabled` field describes the automatic watchdog, while
 `manualEnabled` describes the separate manual-return permission.
 
-The current real-rover profile enables manual return only. It will not start
-returning just because drive commands stop. Its provisional pose values come
-from short drive and turn tests: the two equal side speeds assume similar motor
-response, and the effective steering width is not the physical wheel spacing.
-Before any physical return, supervise the rover in a clear area with an
-independent power stop ready. These estimates and the front sensors do not
-guarantee the path or a physical stop is safe.
+The real rover was tested, but unstable connections and inaccurate turning
+prevented reliable return-to-home operation. The project will be demonstrated
+using the simulator. The real-rover configuration includes automatic and manual
+return, but neither is verified to work reliably on the physical rover.
+
+Its provisional pose values come from short drive and turn tests: the two equal
+side speeds assume similar motor response, and the effective steering width is
+not the physical wheel spacing. Before any physical return, supervise the rover
+in a clear area with an independent power stop ready. These estimates and the
+front sensors do not guarantee the path or a physical stop is safe.
 
 `Watchdog:ManualReturnEnabled` explicitly controls manual return. When omitted,
 manual return follows the existing automatic-watchdog setting for compatibility.
-Both modes require calibration. The manual-only profile uses the default return
-power and home radius; its settings cannot be changed through the PUT endpoint
-while the automatic watchdog is disabled.
+Both modes require calibration. When the automatic watchdog is disabled, return
+settings cannot be changed through the PUT endpoint.
 
 Manual returns require a connected, calibrated, manual-enabled rover and fresh, clear
 front-sensor readings. A manual request stops the current drive before checking
