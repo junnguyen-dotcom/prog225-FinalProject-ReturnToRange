@@ -18,14 +18,17 @@ namespace UserApi
         public enum DriveFailure { None, RoverNotFound, Disconnected, ControlledByAnotherUser }
         public enum StopFailure { None, RoverNotFound, Disconnected }
         public enum RouteFailure { None, RoverNotFound, Disconnected, Uncalibrated, Disabled, Busy, NotDriver, NoTrail, UnsafeSensors, InvalidSettings }
+        //Describe why drive,stop or route operations failed.
 
         private static readonly TimeSpan MaxReturnTime = TimeSpan.FromSeconds(120);
+        //A return attempt has a maximum duration of 120 secs
 
         public sealed record PoseStatus(RoverPose Pose, RoverPose Home, double DistanceFromHomeCm);
         public sealed record ReturnSettings(double? QuietTimeSeconds, int ReturnPower, double HomeRadiusCm,
             bool Enabled, bool ManualEnabled);
         public sealed record ReturnSettingsUpdate(double QuietTimeSeconds, int ReturnPower, double HomeRadiusCm);
 
+        //Map rover IDs to rover objects and host addresses.
         private readonly Dictionary<string, Rover> _rovers = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly Dictionary<string, string> _hosts = new(StringComparer.OrdinalIgnoreCase);
