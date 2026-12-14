@@ -1,0 +1,20 @@
+[
+  {
+    "Name": "Simulator, API and app",
+    "Projects": [
+      {
+        "Path": "..\\Rover\\GalaxyRVR.Simulator\\GalaxyRVR.Simulator.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "..\\API\\UserApi\\UserApi.csproj",
+        "Action": "Start",
+        "DebugTarget": "http"
+      },
+      {
+        "Path": "..\\Rover\\RoverApp\\RoverApp\\RoverApp.csproj",
+        "Action": "Start"
+      }
+    ]
+  }
+]
