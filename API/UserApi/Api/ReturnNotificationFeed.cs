@@ -24,7 +24,8 @@ public sealed class ReturnNotificationFeed
         _history = history;
         _readFilePath = readFilePath;
 
-        // Extension: restore read status after an API restart; malformed data is an error.
+        // A receipt identifies one driver's started or finished event, not the whole return.
+        // Reload receipts so previously read notifications stay read after an API restart.
         if (File.Exists(_readFilePath))
         {
             int lineNumber = 0;
@@ -53,6 +54,7 @@ public sealed class ReturnNotificationFeed
     {
         lock (_lock)
         {
+            // Return history is the source of events; the receipt set supplies their read status.
             return _history.GetForDriver(driver)
                 .Select(entry => new Notification(entry.ReturnId, entry.Event, entry.RoverId,
                     entry.Timestamp, entry.Outcome, entry.Detail,
@@ -75,6 +77,7 @@ public sealed class ReturnNotificationFeed
             if (_read.Contains(receipt))
                 return true;
 
+            // Save before updating memory so a failed write cannot pretend the receipt was stored.
             string? directory = Path.GetDirectoryName(_readFilePath);
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);

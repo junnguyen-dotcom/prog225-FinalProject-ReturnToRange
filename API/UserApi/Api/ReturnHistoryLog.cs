@@ -49,6 +49,7 @@ namespace UserApi.Api
         private void Append(HistoryEntry entry)
         {
             string line = JsonSerializer.Serialize(entry, JsonOptions) + Environment.NewLine;
+            // One JSON object per line allows starts and finishes to be appended independently.
             lock (_writeLock)
             {
                 string? directory = Path.GetDirectoryName(_filePath);
@@ -61,6 +62,7 @@ namespace UserApi.Api
         private void RecoverInterruptedReturns()
         {
             List<HistoryEntry> entries = ReadEntries();
+            // Starts enter this dictionary; their matching finishes remove them.
             var pending = new Dictionary<Guid, HistoryEntry>();
             foreach (HistoryEntry entry in entries)
             {
@@ -129,6 +131,7 @@ namespace UserApi.Api
                         throw new InvalidDataException($"Invalid return history at line {lineNumber}.", ex);
                     }
 
+                    // Reject duplicate starts and finishes without a preceding start.
                     if (entry.ReturnId == Guid.Empty || string.IsNullOrWhiteSpace(entry.RoverId))
                         throw new InvalidDataException($"Invalid return history at line {lineNumber}.");
                     if (entry.Event == "started" && seen.Add(entry.ReturnId))

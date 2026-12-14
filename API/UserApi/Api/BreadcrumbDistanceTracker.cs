@@ -22,6 +22,7 @@ public sealed class BreadcrumbDistanceTracker
         }
         _previous = pose;
 
+        // Compare whole metres reached now with those already reported.
         long intervals = (long)Math.Floor(_distanceCm / IntervalCm);
         long crossed = intervals - _crossedIntervals;
         _crossedIntervals = intervals;

@@ -64,6 +64,7 @@ public static class TrailSimplifier
         double incomingY = pivot.YCm - start.YCm;
         double outgoingX = next.XCm - pivot.XCm;
         double outgoingY = next.YCm - pivot.YCm;
+        // A negative dot product and collinearity together mean movement retraces the incoming line.
         if (incomingX * outgoingX + incomingY * outgoingY >= 0 ||
             !IsCollinear(start, pivot, next))
             return false;

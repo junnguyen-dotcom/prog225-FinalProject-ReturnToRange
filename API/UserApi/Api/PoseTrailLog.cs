@@ -12,7 +12,7 @@ namespace UserApi.Api
 
         public PoseTrailLog(string filePath) => _filePath = filePath;
 
-        // Append one timestamped pose point per line so the trail survives API restarts.
+        // Persist a record of each pose; this log does not restore the active trail on restart.
         public void Append(string roverId, RoverPose pose, bool isHome = false)
         {
             var entry = new
@@ -26,6 +26,7 @@ namespace UserApi.Api
             };
             string line = JsonSerializer.Serialize(entry) + Environment.NewLine;
 
+            // Keep concurrent updates from interleaving their JSON lines.
             lock (_writeLock)
             {
                 string? directory = Path.GetDirectoryName(_filePath);

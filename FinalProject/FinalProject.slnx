@@ -2,6 +2,8 @@
   <Project Path="../API/UserApi.Tests/UserApi.Tests.csproj" />
   <Project Path="../API/UserApi/UserApi.csproj" />
   <Project Path="../API/UserProject/UserProject.csproj" />
+  <Project Path="../Rover/GalaxyRVR.Simulator/GalaxyRVR.Simulator.csproj" />
+  <Project Path="../Rover/RoverApp/RoverApp/RoverApp.csproj" />
   <Project Path="../Rover/RoverProject.Tests/RoverProject.Tests.csproj" />
   <Project Path="../Rover/RoverProject/RoverProject.csproj" />
 </Solution>

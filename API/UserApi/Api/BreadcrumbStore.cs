@@ -38,6 +38,7 @@ public sealed class BreadcrumbStore : IAsyncDisposable
     {
         if (crossings <= 0)
             return;
+        // A single camera frame cannot reconstruct earlier crossings between pose samples.
         if (crossings > 1)
             Missed(roverId, crossings - 1, "Multiple metre boundaries passed between pose samples.");
 
@@ -79,6 +80,7 @@ public sealed class BreadcrumbStore : IAsyncDisposable
         if (!File.Exists(metadataPath))
             return null;
         Breadcrumb item = ReadMetadata(metadataPath);
+        // Do not return an image belonging to another rover.
         return string.Equals(item.RoverId, roverId, StringComparison.OrdinalIgnoreCase)
             ? Path.Combine(_folder, $"{id:N}.jpg")
             : null;
@@ -107,6 +109,7 @@ public sealed class BreadcrumbStore : IAsyncDisposable
                 Directory.CreateDirectory(_folder);
                 await File.WriteAllBytesAsync(imagePath, capture.Frame);
                 await File.WriteAllTextAsync(temporaryPath, JsonSerializer.Serialize(capture.Breadcrumb, JsonOptions));
+                // Publish metadata last so listing does not expose a partially written capture.
                 File.Move(temporaryPath, metadataPath);
             }
             catch (IOException ex)
